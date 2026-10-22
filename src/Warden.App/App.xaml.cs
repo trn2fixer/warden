@@ -11,6 +11,7 @@ public partial class App : Application
     public static VaultSession Session { get; private set; } = null!;
     private MainWindow? _main;
     private bool _lockingFromCode;
+    private bool _lockPending;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -48,26 +49,66 @@ public partial class App : Application
         _main.Show();
     }
 
-    /// <summary>Lock requested from the UI (button, hotkey, auto-lock) or by Windows locking.</summary>
-    public void LockFromUi()
+    /// <summary>
+    /// Lock requested by the user, the idle timer, or Windows locking. If a MessageBox or a long operation
+    /// is in progress the lock is deferred until it finishes; our own dialogs are closed first.
+    /// </summary>
+    public void RequestLock()
     {
         if (!Session.IsUnlocked) return;
+        if (Ui.ModalDepth > 0)
+        {
+            _lockPending = true;
+            return;
+        }
+        LockNow();
+    }
+
+    /// <summary>Called when a modal finishes. Runs any deferred lock after the current handler unwinds.</summary>
+    public void FlushPendingLockSoon()
+    {
+        if (!_lockPending) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (!_lockPending || Ui.ModalDepth > 0) return;
+            _lockPending = false;
+            if (Session.IsUnlocked) LockNow();
+        });
+    }
+
+    private void LockNow()
+    {
+        _lockPending = false;
         ClipboardService.ClearIfOurs();
         _lockingFromCode = true;
         try
         {
-            _main?.Close();
-            _main = null;
+            if (_main is not null)
+            {
+                CloseOwnedWindows(_main);
+                _main.Close();
+                _main = null;
+            }
         }
         finally { _lockingFromCode = false; }
         Session.Lock();
         RunUnlockFlow();
     }
 
+    /// <summary>Closes dialogs depth-first so no modal is left hanging over a window we are about to close.</summary>
+    private static void CloseOwnedWindows(Window owner)
+    {
+        foreach (var child in owner.OwnedWindows.Cast<Window>().ToList())
+        {
+            CloseOwnedWindows(child);
+            child.Close();
+        }
+    }
+
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
         if (e.Reason == SessionSwitchReason.SessionLock && Session.IsUnlocked && Session.Data.Settings.LockOnWindowsLock)
-            Dispatcher.BeginInvoke(LockFromUi);
+            Dispatcher.BeginInvoke(RequestLock);
     }
 
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

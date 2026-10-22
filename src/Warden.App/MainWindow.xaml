@@ -31,7 +31,7 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="SearchBox" Grid.Column="0" TextChanged="Search_Changed" KeyDown="Search_KeyDown"
+            <TextBox x:Name="SearchBox" Grid.Column="0" TextChanged="Search_Changed" PreviewKeyDown="Search_KeyDown"
                      ToolTip="Search (Ctrl+F)" VerticalContentAlignment="Center"/>
             <Button Grid.Column="1" Content="＋ Add" Margin="8,0,0,0" Click="Add_Click" ToolTip="Add account (Ctrl+N)"/>
             <Button x:Name="SyncButton" Grid.Column="2" Content="⟳" Margin="6,0,0,0" MinWidth="36" Click="Sync_Click" ToolTip="Sync now (Ctrl+S)"/>

@@ -44,9 +44,8 @@ public partial class MainWindow : Window
         _tick.Tick += (_, _) => OnTick();
         _syncDebounce.Tick += (_, _) => { _syncDebounce.Stop(); RequestSync(immediate: true); };
 
-        PreviewKeyDown += (_, _) => _lastActivity = DateTime.UtcNow;
-        PreviewMouseMove += (_, _) => _lastActivity = DateTime.UtcNow;
-        PreviewMouseDown += (_, _) => _lastActivity = DateTime.UtcNow;
+        // Any keyboard or mouse input anywhere in the app (dialogs included) counts as activity for auto-lock.
+        InputManager.Current.PreProcessInput += OnAnyInput;
 
         Loaded += (_, _) =>
         {
@@ -62,7 +61,14 @@ public partial class MainWindow : Window
             _syncDebounce.Stop();
             _syncCts?.Cancel();
             _session.SyncStatusChanged -= _syncStatusHandler;
+            InputManager.Current.PreProcessInput -= OnAnyInput;
         };
+    }
+
+    private void OnAnyInput(object sender, PreProcessInputEventArgs e)
+    {
+        if (e.StagingItem.Input is KeyEventArgs or MouseButtonEventArgs or MouseWheelEventArgs or TextCompositionEventArgs)
+            _lastActivity = DateTime.UtcNow;
     }
 
     // ---------- rows ----------
@@ -95,7 +101,11 @@ public partial class MainWindow : Window
         foreach (var r in _rows) r.Tick(now);
 
         var minutes = _session.Data.Settings.AutoLockMinutes;
-        if (minutes > 0 && (DateTime.UtcNow - _lastActivity).TotalMinutes >= minutes) Lock();
+        if (minutes > 0 && (DateTime.UtcNow - _lastActivity).TotalMinutes >= minutes)
+        {
+            _lastActivity = DateTime.UtcNow;   // one request per idle period
+            Lock();
+        }
     }
 
     private void UpdateSyncUi()
@@ -131,7 +141,7 @@ public partial class MainWindow : Window
 
     // ---------- actions ----------
 
-    private void Lock() => ((App)Application.Current).LockFromUi();
+    private void Lock() => ((App)Application.Current).RequestLock();
 
     private void AddEntry()
     {
@@ -161,7 +171,7 @@ public partial class MainWindow : Window
 
     private void DeleteEntry(EntryRow row)
     {
-        var answer = MessageBox.Show(this,
+        var answer = Ui.Ask(this,
             $"Delete \"{row.Entry.DisplayName}\"?\n\nIf this account still uses two-factor codes you will be locked out of it. Make sure you have turned 2FA off or moved it elsewhere first.",
             "Delete account", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
@@ -203,7 +213,7 @@ public partial class MainWindow : Window
     private void MenuCopyUri_Click(object sender, RoutedEventArgs e)
     {
         if (RowOf(sender) is not { } row) return;
-        var answer = MessageBox.Show(this,
+        var answer = Ui.Ask(this,
             "The setup link contains the secret key in plain text. Anyone who gets it can generate your codes.\n\nCopy it anyway? It will be cleared from the clipboard after the usual delay.",
             "Copy setup link", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
@@ -238,13 +248,15 @@ public partial class MainWindow : Window
 
     private void Search_KeyDown(object sender, KeyEventArgs e)
     {
+        // PreviewKeyDown: TextBox swallows arrow keys before the bubbling KeyDown would reach us.
         if (e.Key == Key.Escape) { SearchBox.Clear(); e.Handled = true; }
         else if (e.Key == Key.Enter && _visible.Count > 0) { CopyCode(_visible[0]); e.Handled = true; }
         else if (e.Key == Key.Down && _visible.Count > 0)
         {
             List.SelectedIndex = 0;
-            (List.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem)?.Focus();
-            e.Handled = true;
+            List.UpdateLayout();
+            var item = List.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem;
+            if (item is not null) { item.Focus(); e.Handled = true; }
         }
     }
 

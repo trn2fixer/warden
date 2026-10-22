@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -17,9 +18,10 @@ public static class ClipboardService
         var data = new DataObject();
         data.SetData(DataFormats.UnicodeText, text);
         // Documented clipboard formats honoured by Windows 10+: suppress history and cross-device sync.
-        data.SetData("ExcludeClipboardContentFromMonitorProcessing", new byte[] { 1, 0, 0, 0 });
-        data.SetData("CanIncludeInClipboardHistory", new byte[] { 0, 0, 0, 0 });
-        data.SetData("CanUploadToCloudClipboard", new byte[] { 0, 0, 0, 0 });
+        // Streams are written to the clipboard as raw bytes (a DWORD here); other object types would be serialized.
+        data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[] { 1, 0, 0, 0 }));
+        data.SetData("CanIncludeInClipboardHistory", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
+        data.SetData("CanUploadToCloudClipboard", new MemoryStream(new byte[] { 0, 0, 0, 0 }));
 
         try { Clipboard.SetDataObject(data, copy: true); }
         catch (System.Runtime.InteropServices.COMException)

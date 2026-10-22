@@ -127,7 +127,7 @@ public partial class SettingsWindow : Window
                 if (exists)
                 {
                     var local = _session.Data.LiveEntries.Count();
-                    var answer = MessageBox.Show(this,
+                    var answer = Ui.Ask(this,
                         $"Found a vault on the server with {count} account(s). It will be merged with the {local} account(s) on this machine, and both sides end up with the union.\n\nContinue?",
                         "Connect", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes);
                     if (answer != MessageBoxResult.Yes) return;
@@ -138,7 +138,7 @@ public partial class SettingsWindow : Window
                 }
                 else
                 {
-                    var answer = MessageBox.Show(this,
+                    var answer = Ui.Ask(this,
                         "The server has no vault for this key.\n\nIf you expected one, cancel and double-check the key and server URL. Otherwise, upload this machine's accounts as the first copy?",
                         "Nothing on server", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
                     if (answer != MessageBoxResult.Yes) return;
@@ -160,7 +160,7 @@ public partial class SettingsWindow : Window
             var result = await SyncEngine.SyncAsync(_session.Data);
             if (result.Outcome == SyncOutcome.RemoteEmpty)
             {
-                var answer = MessageBox.Show(this, "The server has no vault for this key any more. Upload this machine's copy?", "Sync",
+                var answer = Ui.Ask(this, "The server has no vault for this key any more. Upload this machine's copy?", "Sync",
                     MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
                 if (answer == MessageBoxResult.Yes) await SyncEngine.CreateRemoteAsync(_session.Data);
             }
@@ -179,7 +179,7 @@ public partial class SettingsWindow : Window
 
     private void Disconnect_Click(object sender, RoutedEventArgs e)
     {
-        var answer = MessageBox.Show(this,
+        var answer = Ui.Ask(this,
             "This machine stops syncing and forgets the account key. The vault on the server and other devices are untouched. Your accounts stay on this machine.\n\nDisconnect?",
             "Disconnect", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
@@ -194,7 +194,7 @@ public partial class SettingsWindow : Window
     private async void DeleteRemote_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var answer = MessageBox.Show(this,
+        var answer = Ui.Ask(this,
             "Deletes the encrypted vault from the server. Other devices using this key will stop receiving updates. Accounts on this machine are kept.\n\nDelete from server?",
             "Delete from server", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
@@ -290,10 +290,11 @@ public partial class SettingsWindow : Window
         _busy = true;
         Cursor = System.Windows.Input.Cursors.Wait;
         ErrorText.Visibility = InfoText.Visibility = Visibility.Collapsed;
+        using var busy = Ui.Busy();   // defer any lock until this operation has finished
         try { await work(); }
         catch (SyncException ex) { onError?.Invoke(); ShowError(ex.Message); }
         catch (VaultDecryptException ex) { onError?.Invoke(); ShowError(ex.Message); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { onError?.Invoke(); ShowError(ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { onError?.Invoke(); ShowError(ex.Message); }
         finally
         {
             _busy = false;
