@@ -1,0 +1,78 @@
+using System.Windows;
+using System.Windows.Controls;
+using Warden.App.Services;
+using Warden.Core.Sync;
+
+namespace Warden.App;
+
+/// <summary>Shows a freshly generated account key (and makes the user acknowledge it), or asks for an existing one.</summary>
+public partial class AccountKeyDialog : Window
+{
+    private readonly bool _showMode;
+    public AccountKey? EnteredKey { get; private set; }
+
+    private AccountKeyDialog(Window owner, string? keyToShow)
+    {
+        InitializeComponent();
+        Owner = owner;
+        _showMode = keyToShow is not null;
+
+        if (_showMode)
+        {
+            HeadingText.Text = "Your account key";
+            BodyText.Text = "This is the whole account: no email, no password. Anyone with this key can read and change your codes; without it, nobody can, including the server. Store it offline. It will not be shown again unless you open Settings on an unlocked device.";
+            KeyText.Text = keyToShow;
+            EnterPanel.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            HeadingText.Text = "Connect with account key";
+            BodyText.Text = "Enter the 35-character key from your other device (Settings → Show account key).";
+            ShowPanel.Visibility = AckBox.Visibility = Visibility.Collapsed;
+            EnterPanel.Visibility = Visibility.Visible;
+            Loaded += (_, _) => EnterBox.Focus();
+        }
+    }
+
+    public static bool Show(Window owner, string key)
+        => new AccountKeyDialog(owner, key).ShowDialog() == true;
+
+    public static AccountKey? Enter(Window owner)
+    {
+        var dlg = new AccountKeyDialog(owner, null);
+        return dlg.ShowDialog() == true ? dlg.EnteredKey : null;
+    }
+
+    private void Copy_Click(object sender, RoutedEventArgs e) => ClipboardService.CopySensitive(KeyText.Text, 30);
+
+    private void Ack_Changed(object sender, RoutedEventArgs e) => OkButton.IsEnabled = AckBox.IsChecked == true;
+
+    private void Enter_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (AccountKey.TryParse(EnterBox.Text, out var key, out var error))
+        {
+            key!.Dispose();
+            EnterHint.Text = "Key looks valid.";
+            OkButton.IsEnabled = true;
+        }
+        else
+        {
+            EnterHint.Text = EnterBox.Text.Trim().Length == 0 ? string.Empty : error;
+            OkButton.IsEnabled = false;
+        }
+    }
+
+    private void Ok_Click(object sender, RoutedEventArgs e)
+    {
+        if (_showMode)
+        {
+            if (AckBox.IsChecked != true) return;
+            DialogResult = true;
+            return;
+        }
+        if (!AccountKey.TryParse(EnterBox.Text, out var key, out _)) return;
+        EnteredKey = key;
+        EnterBox.Clear();
+        DialogResult = true;
+    }
+}

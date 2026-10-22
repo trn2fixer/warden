@@ -1,0 +1,39 @@
+<Window x:Class="Warden.App.UnlockWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource {x:Type Window}}"
+        Title="Warden" Width="420" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="True">
+    <StackPanel Margin="28,24,28,24">
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+            <TextBlock Text="🛡" FontSize="26" Margin="0,0,10,0" VerticalAlignment="Center"/>
+            <TextBlock Text="Warden" Style="{StaticResource H1}" VerticalAlignment="Center"/>
+        </StackPanel>
+        <TextBlock x:Name="SubtitleText" Style="{StaticResource Muted}" Margin="0,0,0,14"/>
+
+        <!-- Unlock existing vault -->
+        <StackPanel x:Name="UnlockPanel">
+            <TextBlock Text="Passphrase" Style="{StaticResource Label}"/>
+            <PasswordBox x:Name="UnlockPassword" FontSize="15"/>
+            <Button x:Name="UnlockButton" Content="Unlock" Style="{StaticResource Primary}" Margin="0,14,0,0" IsDefault="True" Click="Unlock_Click"/>
+            <TextBlock x:Name="VaultPathText" Style="{StaticResource Muted}" Margin="0,12,0,0" FontSize="11"/>
+        </StackPanel>
+
+        <!-- Create new vault -->
+        <StackPanel x:Name="CreatePanel" Visibility="Collapsed">
+            <TextBlock TextWrapping="Wrap" Style="{StaticResource Muted}">
+                Your codes are encrypted with this passphrase (Argon2id + XChaCha20-Poly1305). There is no reset: lose it and the vault is gone.
+            </TextBlock>
+            <TextBlock Text="Choose a passphrase" Style="{StaticResource Label}"/>
+            <PasswordBox x:Name="NewPassword" FontSize="15" PasswordChanged="NewPassword_Changed"/>
+            <TextBlock Text="Repeat it" Style="{StaticResource Label}"/>
+            <PasswordBox x:Name="NewPassword2" FontSize="15" PasswordChanged="NewPassword_Changed"/>
+            <TextBlock x:Name="StrengthText" Style="{StaticResource Muted}" Margin="0,8,0,0"/>
+            <Button x:Name="CreateButton" Content="Create vault" Style="{StaticResource Primary}" Margin="0,14,0,0" IsDefault="True" Click="Create_Click" IsEnabled="False"/>
+            <Button Content="Restore from an encrypted backup…" Margin="0,8,0,0" Click="Restore_Click"/>
+        </StackPanel>
+
+        <TextBlock x:Name="ErrorText" Foreground="{StaticResource DangerBrush}" Margin="0,10,0,0" Visibility="Collapsed"/>
+        <TextBlock x:Name="BusyText" Style="{StaticResource Muted}" Margin="0,10,0,0" Visibility="Collapsed" Text="Deriving key… (this is slow on purpose)"/>
+    </StackPanel>
+</Window>

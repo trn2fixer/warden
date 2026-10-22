@@ -1,0 +1,258 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using Warden.App.Services;
+using Warden.Core;
+
+namespace Warden.App;
+
+public partial class MainWindow : Window
+{
+    public static readonly RoutedCommand LockCommand = new();
+    public static readonly RoutedCommand AddCommand = new();
+    public static readonly RoutedCommand SearchCommand = new();
+    public static readonly RoutedCommand SyncCommand = new();
+    public static readonly RoutedCommand SettingsCommand = new();
+
+    private readonly VaultSession _session;
+    private readonly List<EntryRow> _rows = new();
+    private readonly ObservableCollection<EntryRow> _visible = new();
+    private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly DispatcherTimer _syncDebounce = new() { Interval = TimeSpan.FromSeconds(1.5) };
+    private DateTime _lastActivity = DateTime.UtcNow;
+    private CancellationTokenSource? _syncCts;
+    private readonly Action<string> _syncStatusHandler;
+    private bool _closed;
+
+    public MainWindow(VaultSession session)
+    {
+        InitializeComponent();
+        _session = session;
+        List.ItemsSource = _visible;
+
+        CommandBindings.Add(new CommandBinding(LockCommand, (_, _) => Lock()));
+        CommandBindings.Add(new CommandBinding(AddCommand, (_, _) => AddEntry()));
+        CommandBindings.Add(new CommandBinding(SearchCommand, (_, _) => { SearchBox.Focus(); SearchBox.SelectAll(); }));
+        CommandBindings.Add(new CommandBinding(SyncCommand, (_, _) => RequestSync(immediate: true)));
+        CommandBindings.Add(new CommandBinding(SettingsCommand, (_, _) => Settings_Click(this, new RoutedEventArgs())));
+
+        _syncStatusHandler = status => Dispatcher.BeginInvoke(() => { if (!_closed) SyncText.Text = status; });
+        _session.SyncStatusChanged += _syncStatusHandler;
+
+        _tick.Tick += (_, _) => OnTick();
+        _syncDebounce.Tick += (_, _) => { _syncDebounce.Stop(); RequestSync(immediate: true); };
+
+        PreviewKeyDown += (_, _) => _lastActivity = DateTime.UtcNow;
+        PreviewMouseMove += (_, _) => _lastActivity = DateTime.UtcNow;
+        PreviewMouseDown += (_, _) => _lastActivity = DateTime.UtcNow;
+
+        Loaded += (_, _) =>
+        {
+            ReloadRows();
+            _tick.Start();
+            UpdateSyncUi();
+            if (_session.IsSyncConnected) RequestSync(immediate: true);
+        };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _tick.Stop();
+            _syncDebounce.Stop();
+            _syncCts?.Cancel();
+            _session.SyncStatusChanged -= _syncStatusHandler;
+        };
+    }
+
+    // ---------- rows ----------
+
+    private void ReloadRows()
+    {
+        if (_closed) return;
+        _rows.Clear();
+        foreach (var e in _session.Data.LiveEntries
+                     .OrderBy(e => string.IsNullOrWhiteSpace(e.Issuer) ? e.Label : e.Issuer, StringComparer.OrdinalIgnoreCase)
+                     .ThenBy(e => e.Label, StringComparer.OrdinalIgnoreCase))
+            _rows.Add(new EntryRow(e));
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        var filter = SearchBox.Text.Trim();
+        _visible.Clear();
+        foreach (var r in _rows.Where(r => r.Matches(filter))) _visible.Add(r);
+
+        EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        List.Visibility = _rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        CountText.Text = _rows.Count == 1 ? "1 account" : $"{_rows.Count} accounts" + (filter.Length > 0 ? $" · {_visible.Count} shown" : string.Empty);
+    }
+
+    private void OnTick()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach (var r in _rows) r.Tick(now);
+
+        var minutes = _session.Data.Settings.AutoLockMinutes;
+        if (minutes > 0 && (DateTime.UtcNow - _lastActivity).TotalMinutes >= minutes) Lock();
+    }
+
+    private void UpdateSyncUi()
+    {
+        SyncButton.Visibility = _session.IsSyncConnected ? Visibility.Visible : Visibility.Collapsed;
+        if (!_session.IsSyncConnected) SyncText.Text = "Local only · not synced";
+    }
+
+    private CancellationToken ResetSyncCts()
+    {
+        _syncCts?.Cancel();
+        _syncCts = new CancellationTokenSource();
+        return _syncCts.Token;
+    }
+
+    /// <summary>Sync soon (debounced) or now. Reloads rows afterwards because a pull may change them.</summary>
+    private void RequestSync(bool immediate)
+    {
+        if (!_session.IsSyncConnected || _closed) return;
+        _syncDebounce.Stop();
+        if (immediate)
+            _ = _session.TrySyncAsync(ResetSyncCts()).ContinueWith(_ => Dispatcher.BeginInvoke(ReloadRows));
+        else
+            _syncDebounce.Start();
+    }
+
+    private void SaveAndSync()
+    {
+        _session.Save();
+        ReloadRows();
+        RequestSync(immediate: false);
+    }
+
+    // ---------- actions ----------
+
+    private void Lock() => ((App)Application.Current).LockFromUi();
+
+    private void AddEntry()
+    {
+        var dlg = new EntryDialog(this, null);
+        if (dlg.ShowDialog() != true || dlg.Result is null) return;
+        _session.Data.Entries.Add(dlg.Result);
+        SaveAndSync();
+    }
+
+    private void EditEntry(EntryRow row)
+    {
+        var dlg = new EntryDialog(this, row.Entry);
+        if (dlg.ShowDialog() != true || dlg.Result is null) return;
+        var updated = dlg.Result;
+        var e = row.Entry;
+        e.Issuer = updated.Issuer;
+        e.Label = updated.Label;
+        if (!e.Secret.AsSpan().SequenceEqual(updated.Secret)) { e.Wipe(); e.Secret = updated.Secret; }
+        e.Type = updated.Type;
+        e.Algorithm = updated.Algorithm;
+        e.Digits = updated.Digits;
+        e.Period = updated.Period;
+        e.Counter = updated.Counter;
+        e.Touch();
+        SaveAndSync();
+    }
+
+    private void DeleteEntry(EntryRow row)
+    {
+        var answer = MessageBox.Show(this,
+            $"Delete \"{row.Entry.DisplayName}\"?\n\nIf this account still uses two-factor codes you will be locked out of it. Make sure you have turned 2FA off or moved it elsewhere first.",
+            "Delete account", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+        row.Entry.Deleted = true;
+        row.Entry.Touch();
+        row.Entry.Wipe();
+        SaveAndSync();
+    }
+
+    private void CopyCode(EntryRow row)
+    {
+        if (row.RawCode.Length == 0) return;
+        ClipboardService.CopySensitive(row.RawCode, _session.Data.Settings.ClipboardClearSeconds);
+        row.JustCopied = true;
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        t.Tick += (_, _) => { t.Stop(); row.JustCopied = false; };
+        t.Start();
+    }
+
+    // ---------- event handlers ----------
+
+    private static EntryRow? RowOf(object sender) => (sender as FrameworkElement)?.DataContext as EntryRow;
+
+    private void Card_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (RowOf(sender) is { } row) CopyCode(row);
+    }
+
+    private void Card_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        // Make sure the menu items can find the row even though the ContextMenu is not in the visual tree.
+        if (sender is Border { ContextMenu: { } menu, DataContext: EntryRow row }) menu.DataContext = row;
+    }
+
+    private void MenuCopy_Click(object sender, RoutedEventArgs e) { if (RowOf(sender) is { } row) CopyCode(row); }
+    private void MenuEdit_Click(object sender, RoutedEventArgs e) { if (RowOf(sender) is { } row) EditEntry(row); }
+    private void MenuDelete_Click(object sender, RoutedEventArgs e) { if (RowOf(sender) is { } row) DeleteEntry(row); }
+
+    private void MenuCopyUri_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is not { } row) return;
+        var answer = MessageBox.Show(this,
+            "The setup link contains the secret key in plain text. Anyone who gets it can generate your codes.\n\nCopy it anyway? It will be cleared from the clipboard after the usual delay.",
+            "Copy setup link", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+        ClipboardService.CopySensitive(OtpAuthUri.Build(row.Entry), Math.Max(10, _session.Data.Settings.ClipboardClearSeconds));
+    }
+
+    private void HotpNext_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is not { } row) return;
+        row.Entry.Counter++;
+        row.Entry.Touch();
+        row.Refresh();
+        _session.Save();
+        RequestSync(immediate: false);
+        CopyCode(row);
+        e.Handled = true;
+    }
+
+    private void Add_Click(object sender, RoutedEventArgs e) => AddEntry();
+    private void Lock_Click(object sender, RoutedEventArgs e) => Lock();
+    private void Sync_Click(object sender, RoutedEventArgs e) => RequestSync(immediate: true);
+
+    private void Settings_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SettingsWindow(this, _session);
+        dlg.ShowDialog();
+        ReloadRows();
+        UpdateSyncUi();
+    }
+
+    private void Search_Changed(object sender, TextChangedEventArgs e) => ApplyFilter();
+
+    private void Search_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) { SearchBox.Clear(); e.Handled = true; }
+        else if (e.Key == Key.Enter && _visible.Count > 0) { CopyCode(_visible[0]); e.Handled = true; }
+        else if (e.Key == Key.Down && _visible.Count > 0)
+        {
+            List.SelectedIndex = 0;
+            (List.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem)?.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private void List_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (List.SelectedItem is not EntryRow row) return;
+        if (e.Key == Key.Enter || (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control)) { CopyCode(row); e.Handled = true; }
+        else if (e.Key == Key.Delete) { DeleteEntry(row); e.Handled = true; }
+        else if (e.Key == Key.F2) { EditEntry(row); e.Handled = true; }
+    }
+}

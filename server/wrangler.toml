@@ -1,0 +1,16 @@
+name = "warden-sync"
+main = "src/index.ts"
+compatibility_date = "2025-10-01"
+
+# One Durable Object per account: strongly consistent, so the version check in PUT is a real transaction.
+[[durable_objects.bindings]]
+name = "VAULTS"
+class_name = "VaultObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VaultObject"]
+
+# Keep it off. Turning this on stores request logs (including client IPs) at Cloudflare.
+[observability]
+enabled = false

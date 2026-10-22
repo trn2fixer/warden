@@ -1,0 +1,23 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+publish/
+TestResults/
+
+# Node / Cloudflare
+server/node_modules/
+server/.wrangler/
+server/.dev.vars
+*.log
+
+# Never commit vaults, backups or keys
+*.wrdn
+*.wrdn.bak
+*.wrdn.tmp
+
+# OS
+Thumbs.db
+Desktop.ini

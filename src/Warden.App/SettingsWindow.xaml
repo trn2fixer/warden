@@ -1,0 +1,71 @@
+<Window x:Class="Warden.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource {x:Type Window}}"
+        Title="Warden settings" Width="520" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="760">
+        <StackPanel Margin="22,16,22,18">
+
+            <TextBlock Text="Lock" Style="{StaticResource H2}" Margin="0,0,0,6"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                    <TextBlock Text="Auto-lock after (minutes, 0 = never)" Style="{StaticResource Label}"/>
+                    <TextBox x:Name="AutoLockBox"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                    <TextBlock Text="Clear clipboard after (seconds, 0 = keep)" Style="{StaticResource Label}"/>
+                    <TextBox x:Name="ClipboardBox"/>
+                </StackPanel>
+            </Grid>
+            <CheckBox x:Name="LockWithWindowsBox" Content="Lock Warden when Windows locks (Win+L)"/>
+
+            <TextBlock Text="Sync" Style="{StaticResource H2}"/>
+            <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap">
+                One random account key, nothing else. The server only ever stores ciphertext and a public key; without the key it cannot read a single code. Write the key down: it is the only way onto another machine, and the server cannot recover it.
+            </TextBlock>
+            <TextBlock x:Name="SyncStatusText" Margin="0,10,0,0" FontWeight="SemiBold"/>
+            <TextBlock Text="Server URL" Style="{StaticResource Label}"/>
+            <TextBox x:Name="ServerUrlBox" ToolTip="Your deployed Worker, e.g. https://warden-sync.yourname.workers.dev"/>
+
+            <WrapPanel x:Name="SyncDisconnectedButtons" Margin="0,10,0,0">
+                <Button Content="Create new sync account" Style="{StaticResource Primary}" Click="CreateSync_Click" Margin="0,0,8,6"/>
+                <Button Content="Connect with an existing key" Click="ConnectSync_Click" Margin="0,0,8,6"/>
+            </WrapPanel>
+            <WrapPanel x:Name="SyncConnectedButtons" Margin="0,10,0,0" Visibility="Collapsed">
+                <Button Content="Sync now" Style="{StaticResource Primary}" Click="SyncNow_Click" Margin="0,0,8,6"/>
+                <Button Content="Show account key" Click="ShowKey_Click" Margin="0,0,8,6"/>
+                <Button Content="Disconnect this device" Click="Disconnect_Click" Margin="0,0,8,6"/>
+                <Button Content="Delete vault from server" Style="{StaticResource Danger}" Click="DeleteRemote_Click" Margin="0,0,8,6"/>
+            </WrapPanel>
+
+            <TextBlock Text="Backup" Style="{StaticResource H2}"/>
+            <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap">
+                Exports are encrypted with a passphrase you choose (same format as the vault). Import merges, newest edit wins.
+            </TextBlock>
+            <WrapPanel Margin="0,10,0,0">
+                <Button Content="Export encrypted backup…" Click="Export_Click" Margin="0,0,8,6"/>
+                <Button Content="Import backup…" Click="Import_Click" Margin="0,0,8,6"/>
+            </WrapPanel>
+
+            <TextBlock Text="Vault" Style="{StaticResource H2}"/>
+            <TextBlock x:Name="VaultPathText" Style="{StaticResource Muted}" FontSize="11"/>
+            <WrapPanel Margin="0,10,0,0">
+                <Button Content="Change passphrase…" Click="ChangePassphrase_Click" Margin="0,0,8,6"/>
+                <Button Content="Open vault folder" Click="OpenFolder_Click" Margin="0,0,8,6"/>
+            </WrapPanel>
+
+            <TextBlock x:Name="ErrorText" Foreground="{StaticResource DangerBrush}" Margin="0,10,0,0" Visibility="Collapsed"/>
+            <TextBlock x:Name="InfoText" Foreground="{StaticResource OkBrush}" Margin="0,10,0,0" Visibility="Collapsed"/>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+                <TextBlock x:Name="VersionText" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                <Button Content="Close" IsCancel="True" MinWidth="80" Click="Close_Click"/>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>
