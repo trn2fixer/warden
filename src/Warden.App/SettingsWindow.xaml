@@ -70,29 +70,35 @@
                             <Grid Margin="0,0,0,8">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE895;" Foreground="{StaticResource Accent2Brush}" Margin="0,0,9,0"/>
-                                    <TextBlock Text="Sync" Style="{StaticResource H2}"/>
+                                    <TextBlock Text="Sync between your PCs" Style="{StaticResource H2}"/>
                                 </StackPanel>
                                 <Border x:Name="SyncChip" Background="{StaticResource TrackBrush}" CornerRadius="10" Padding="9,3" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <TextBlock x:Name="SyncChipText" Text="Local only" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource MutedBrush}"/>
                                 </Border>
                             </Grid>
                             <TextBlock Style="{StaticResource Muted}">
-                                One random account key, nothing else. The server only ever stores ciphertext and a public key; without the key it cannot read a single code. Write the key down: it is the only way onto another machine, and the server cannot recover it.
+                                No account, no password. Each PC holds its own key; a new PC joins when one you already trust approves it, and both screens show the same six check digits. Remove a PC and the vault key rotates so it is blind from then on. The server stores ciphertext only. Your recovery key can rejoin from a blank PC.
                             </TextBlock>
                             <TextBlock x:Name="SyncStatusText" Margin="0,10,0,0" FontSize="12"/>
                             <TextBlock Text="SERVER URL" Style="{StaticResource Label}"/>
                             <TextBox x:Name="ServerUrlBox" ToolTip="Your deployed Worker, e.g. https://warden-sync.yourname.workers.dev"/>
 
                             <WrapPanel x:Name="SyncDisconnectedButtons" Margin="0,12,0,0">
-                                <Button Content="Create new sync account" Style="{StaticResource Primary}" Click="CreateSync_Click" Margin="0,0,8,6"/>
-                                <Button Content="Connect with an existing key" Click="ConnectSync_Click" Margin="0,0,8,6"/>
+                                <Button Content="Start syncing from this PC" Style="{StaticResource Primary}" Click="CreateSync_Click" Margin="0,0,8,6"
+                                        ToolTip="Creates the account with this PC as the first trusted device"/>
+                                <Button Content="Pair with another PC" Click="PairNew_Click" Margin="0,0,8,6" ToolTip="This PC is new; a PC that already syncs will approve it"/>
+                                <Button Content="Recover with recovery key" Click="Recover_Click" Margin="0,0,8,6" ToolTip="All other PCs are gone; rejoin with the 35-character recovery key"/>
                             </WrapPanel>
-                            <WrapPanel x:Name="SyncConnectedButtons" Margin="0,12,0,0" Visibility="Collapsed">
-                                <Button Content="Sync now" Style="{StaticResource Primary}" Click="SyncNow_Click" Margin="0,0,8,6"/>
-                                <Button Content="Show account key" Click="ShowKey_Click" Margin="0,0,8,6"/>
-                                <Button Content="Disconnect this device" Click="Disconnect_Click" Margin="0,0,8,6"/>
-                                <Button Content="Delete vault from server" Style="{StaticResource Danger}" Click="DeleteRemote_Click" Margin="0,0,8,6"/>
-                            </WrapPanel>
+                            <StackPanel x:Name="SyncConnectedPanel" Visibility="Collapsed">
+                                <TextBlock Text="TRUSTED PCS" Style="{StaticResource Label}"/>
+                                <StackPanel x:Name="DeviceList"/>
+                                <WrapPanel Margin="0,10,0,0">
+                                    <Button Content="Sync now" Style="{StaticResource Primary}" Click="SyncNow_Click" Margin="0,0,8,6"/>
+                                    <Button Content="Approve a new PC" Click="Approve_Click" Margin="0,0,8,6"/>
+                                    <Button Content="Disconnect this PC" Click="Disconnect_Click" Margin="0,0,8,6"/>
+                                    <Button Content="Delete account from server" Style="{StaticResource Danger}" Click="DeleteRemote_Click" Margin="0,0,8,6"/>
+                                </WrapPanel>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 

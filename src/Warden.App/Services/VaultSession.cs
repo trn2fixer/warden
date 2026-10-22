@@ -15,7 +15,7 @@ public sealed class VaultSession
     public string Path { get; }
     public VaultData Data { get; private set; } = new();
     public bool IsUnlocked => _key is not null;
-    public bool IsSyncConnected => Data.Sync is { AccountKey.Length: > 0 } && !string.IsNullOrWhiteSpace(Data.Sync.ServerUrl);
+    public bool IsSyncConnected => Data.DeviceSync is { VaultKey.Length: > 0 } && !string.IsNullOrWhiteSpace(Data.DeviceSync.ServerUrl);
     /// <summary>Set when the last unlock converted a passphrase-only (format 1) vault to key slots.</summary>
     public bool JustMigrated { get; private set; }
 
@@ -140,7 +140,7 @@ public sealed class VaultSession
         try
         {
             // Run entirely off the UI thread so Lock() can wait for us without deadlocking.
-            var result = await Task.Run(() => SyncEngine.SyncAsync(data, ct), ct).ConfigureAwait(false);
+            var result = await Task.Run(() => DeviceSyncEngine.SyncAsync(data, ct), ct).ConfigureAwait(false);
             if (result.Outcome == SyncOutcome.RemoteEmpty)
             {
                 SyncStatusChanged?.Invoke("Server has no vault for this key yet");

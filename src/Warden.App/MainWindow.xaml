@@ -14,6 +14,7 @@
         <KeyBinding Key="F" Modifiers="Control" Command="{x:Static local:MainWindow.SearchCommand}"/>
         <KeyBinding Key="S" Modifiers="Control" Command="{x:Static local:MainWindow.SyncCommand}"/>
         <KeyBinding Key="OemComma" Modifiers="Control" Command="{x:Static local:MainWindow.SettingsCommand}"/>
+        <KeyBinding Key="P" Modifiers="Control" Command="{x:Static local:MainWindow.ApproveCommand}"/>
     </Window.InputBindings>
 
     <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">

@@ -57,6 +57,17 @@ public partial class AccountKeyDialog : ChromeWindow
         return dlg.ShowDialog() == true ? dlg.EnteredKey : null;
     }
 
+    /// <summary>Asks for a 35-character recovery key; returns its raw bytes (caller zeroes) or null.</summary>
+    public static byte[]? EnterRecovery(Window owner)
+    {
+        var dlg = new AccountKeyDialog(owner, null);
+        dlg.Title = dlg.Chrome.Title = "Recovery key";
+        dlg.BodyText.Text = "Type the 35-character recovery key you wrote down when the vault was created.";
+        if (dlg.ShowDialog() != true || dlg.EnteredKey is null) return null;
+        using var key = dlg.EnteredKey;
+        return (byte[])key.Raw.Clone();
+    }
+
     private void Copy_Click(object sender, RoutedEventArgs e) => ClipboardService.CopySensitive(KeyText.Text, 30);
 
     private void Ack_Changed(object sender, RoutedEventArgs e) => OkButton.IsEnabled = AckBox.IsChecked == true;

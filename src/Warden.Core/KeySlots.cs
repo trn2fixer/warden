@@ -50,6 +50,9 @@ public sealed class KeySlot
     // fido2
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? CredentialId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? RpId { get; set; }
+    // recovery: public halves of the sync recovery identity derived from this key (so devices can wrap for it)
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? SyncSignPub { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? SyncBoxPub { get; set; }
 
     [JsonIgnore] public KdfParams KdfParams => new(Kdf ?? KdfParams.Argon2id13, Ops ?? 0, Mem ?? 0, Salt ?? Array.Empty<byte>());
 
@@ -107,7 +110,14 @@ public static class KeySlots
     {
         var raw = HumanKey.Generate();
         var kek = RecoveryKek(raw);
-        try { return (WrapWithKek(SlotType.Recovery, vmk, kek), raw); }
+        try
+        {
+            var slot = WrapWithKek(SlotType.Recovery, vmk, kek);
+            var (signPub, boxPub) = Sync.DeviceIdentity.RecoveryPublicKeys(raw);
+            slot.SyncSignPub = signPub;
+            slot.SyncBoxPub = boxPub;
+            return (slot, raw);
+        }
         finally { CryptographicOperations.ZeroMemory(kek); }
     }
 

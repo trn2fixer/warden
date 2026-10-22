@@ -25,7 +25,7 @@ public partial class SettingsWindow : ChromeWindow
         AutoLockBox.Text = s.AutoLockMinutes.ToString();
         ClipboardBox.Text = s.ClipboardClearSeconds.ToString();
         LockWithWindowsBox.IsChecked = s.LockOnWindowsLock;
-        ServerUrlBox.Text = session.Data.Sync?.ServerUrl ?? string.Empty;
+        ServerUrlBox.Text = session.Data.DeviceSync?.ServerUrl ?? string.Empty;
         VaultPathText.Text = session.Path;
         VersionText.Text = "Warden " + (typeof(SettingsWindow).Assembly.GetName().Version?.ToString(3) ?? "dev");
         RefreshSyncUi();
@@ -39,25 +39,77 @@ public partial class SettingsWindow : ChromeWindow
     {
         bool connected = _session.IsSyncConnected;
         SyncDisconnectedButtons.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
-        SyncConnectedButtons.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
+        SyncConnectedPanel.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
         ServerUrlBox.IsEnabled = !connected;
         if (connected)
         {
-            var sync = _session.Data.Sync!;
-            var last = sync.LastSyncAt > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(sync.LastSyncAt).ToLocalTime().ToString("g") : "never";
-            SyncStatusText.Text = $"Server version {sync.LastVersion} · last sync {last}";
+            var s = _session.Data.DeviceSync!;
+            ServerUrlBox.Text = s.ServerUrl;
+            var last = s.LastSyncAt > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(s.LastSyncAt).ToLocalTime().ToString("g") : "never";
+            SyncStatusText.Text = $"This PC is \"{s.DeviceName}\" · key epoch {s.Epoch} · version {s.LastVersion} · last sync {last}";
             SyncStatusText.Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush");
             SyncChipText.Text = "Connected";
             SyncChipText.Foreground = (System.Windows.Media.Brush)FindResource("OkBrush");
             SyncChip.Background = (System.Windows.Media.Brush)FindResource("OkSoftBrush");
+            _ = RefreshDevicesAsync();
         }
         else
         {
-            SyncStatusText.Text = "Not connected. Codes live only on this machine.";
+            SyncStatusText.Text = "Not connected. Codes live only on this PC.";
             SyncStatusText.Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush");
             SyncChipText.Text = "Local only";
             SyncChipText.Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush");
             SyncChip.Background = (System.Windows.Media.Brush)FindResource("TrackBrush");
+            DeviceList.Children.Clear();
+        }
+    }
+
+    private async Task RefreshDevicesAsync()
+    {
+        DeviceList.Children.Clear();
+        DeviceList.Children.Add(new TextBlock { Text = "Loading…", Style = (Style)FindResource("Muted") });
+        List<DeviceInfo> devices;
+        try { devices = await DeviceSyncEngine.ListDevicesAsync(_session.Data); }
+        catch (SyncException ex)
+        {
+            DeviceList.Children.Clear();
+            DeviceList.Children.Add(new TextBlock { Text = "Could not load devices: " + ex.Message, Style = (Style)FindResource("Muted") });
+            return;
+        }
+        if (!_session.IsUnlocked) return;
+        _session.Save();   // epoch may have advanced while listing
+        DeviceList.Children.Clear();
+        var myId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(_session.Data.DeviceSync!.SignPublicKey)).ToLowerInvariant();
+        foreach (var d in devices.OrderBy(d => d.AddedAt))
+        {
+            bool me = d.Id == myId;
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var badge = new Border
+            {
+                Width = 34, Height = 34, CornerRadius = new CornerRadius(9), VerticalAlignment = VerticalAlignment.Center,
+                Background = (System.Windows.Media.Brush)FindResource(me ? "AccentSoftBrush" : "TrackBrush"),
+                Child = new TextBlock { Text = "\uE7F8", Style = (Style)FindResource("Icon"), HorizontalAlignment = HorizontalAlignment.Center,
+                    Foreground = (System.Windows.Media.Brush)FindResource(me ? "Accent2Brush" : "MutedBrush") },
+            };
+            Grid.SetColumn(badge, 0);
+            row.Children.Add(badge);
+            var text = new StackPanel { Margin = new Thickness(12, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = d.Name + (me ? "  ·  this PC" : string.Empty), FontWeight = FontWeights.SemiBold });
+            text.Children.Add(new TextBlock { Text = "added " + DateTimeOffset.FromUnixTimeMilliseconds(d.AddedAt).ToLocalTime().ToString("g"), Style = (Style)FindResource("Muted") });
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            if (!me)
+            {
+                var remove = new Button { Content = "Remove", Padding = new Thickness(10, 4, 10, 4), MinHeight = 30, VerticalAlignment = VerticalAlignment.Center, Tag = d,
+                    ToolTip = "Removes this PC and rotates the vault key so it can no longer read anything" };
+                remove.Click += RemoveDevice_Click;
+                Grid.SetColumn(remove, 2);
+                row.Children.Add(remove);
+            }
+            DeviceList.Children.Add(row);
         }
     }
 
@@ -87,7 +139,7 @@ public partial class SettingsWindow : ChromeWindow
         base.OnClosing(e);
     }
 
-    // ---------- sync ----------
+    // ---------- sync (device trust) ----------
 
     private string? ValidatedServerUrl()
     {
@@ -100,67 +152,74 @@ public partial class SettingsWindow : ChromeWindow
         return url;
     }
 
+    /// <summary>The recovery slot carries the public half of the sync recovery identity; without it we cannot create an account.</summary>
+    private KeySlot? RecoverySlotForSync()
+    {
+        var slot = _session.Header.OfType(SlotType.Recovery).FirstOrDefault(s => s.SyncSignPub is { Length: 32 } && s.SyncBoxPub is { Length: 32 });
+        if (slot is null)
+            ShowError("Create a recovery key first (Unlock methods → New recovery key). Sync uses it as the emergency way back in.");
+        return slot;
+    }
+
     private async void CreateSync_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
         var url = ValidatedServerUrl();
         if (url is null) return;
+        var recovery = RecoverySlotForSync();
+        if (recovery is null) return;
 
-        using var key = AccountKey.Generate();
-        if (!AccountKeyDialog.Show(this, key.Format())) return;
-
-        var previous = _session.Data.Sync;
-        _session.Data.Sync = new SyncSettings { AccountKey = (byte[])key.Raw.Clone(), ServerUrl = url };
         await RunBusy(async () =>
         {
-            var (exists, count) = await SyncEngine.ProbeAsync(url, key);
-            if (exists) throw new SyncException($"The server already has a vault for this key ({count} entries). That should be impossible for a new random key; try again.");
-            await SyncEngine.CreateRemoteAsync(_session.Data);
+            await DeviceSyncEngine.CreateAccountAsync(_session.Data, url, Environment.MachineName, recovery.SyncSignPub!, recovery.SyncBoxPub!);
             _session.Save();
-            ShowInfo("Sync account created and this vault uploaded.");
-        }, onError: () => _session.Data.Sync = previous);
+            ShowInfo("Syncing. This PC is the first trusted device; pair others from Settings on them.");
+        }, onError: () => { _session.Data.DeviceSync?.Wipe(); _session.Data.DeviceSync = null; });
         RefreshSyncUi();
     }
 
-    private async void ConnectSync_Click(object sender, RoutedEventArgs e)
+    private void PairNew_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
         var url = ValidatedServerUrl();
         if (url is null) return;
-
-        var key = AccountKeyDialog.Enter(this);
-        if (key is null) return;
-        using (key)
+        if (_session.Data.LiveEntries.Any())
         {
-            var previous = _session.Data.Sync;
-            await RunBusy(async () =>
-            {
-                var (exists, count) = await SyncEngine.ProbeAsync(url, key);
-                if (exists)
-                {
-                    var local = _session.Data.LiveEntries.Count();
-                    var answer = Ui.Ask(this,
-                        $"Found a vault on the server with {count} account(s). It will be merged with the {local} account(s) on this machine, and both sides end up with the union.\n\nContinue?",
-                        "Connect", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes);
-                    if (answer != MessageBoxResult.Yes) return;
-                    _session.Data.Sync = new SyncSettings { AccountKey = (byte[])key.Raw.Clone(), ServerUrl = url };
-                    var result = await SyncEngine.SyncAsync(_session.Data);
-                    _session.Save();
-                    ShowInfo($"Connected. {result.EntriesChangedLocally} account(s) pulled from the server.");
-                }
-                else
-                {
-                    var answer = Ui.Ask(this,
-                        "The server has no vault for this key.\n\nIf you expected one, cancel and double-check the key and server URL. Otherwise, upload this machine's accounts as the first copy?",
-                        "Nothing on server", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
-                    if (answer != MessageBoxResult.Yes) return;
-                    _session.Data.Sync = new SyncSettings { AccountKey = (byte[])key.Raw.Clone(), ServerUrl = url };
-                    await SyncEngine.CreateRemoteAsync(_session.Data);
-                    _session.Save();
-                    ShowInfo("Connected and uploaded this vault as the first copy.");
-                }
-            }, onError: () => _session.Data.Sync = previous);
+            var answer = Ui.Ask(this,
+                $"This PC already has {_session.Data.LiveEntries.Count()} account(s). After pairing, they are merged with the other PC's accounts and both sides end up with all of them.\n\nContinue?",
+                "Pair", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes);
+            if (answer != MessageBoxResult.Yes) return;
         }
+        using var busy = Ui.Busy();
+        if (PairDialog.PairNewDevice(this, _session, url)) ShowInfo("Paired. Syncing with your other PCs now.");
+        RefreshSyncUi();
+    }
+
+    private void Approve_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        using var busy = Ui.Busy();
+        if (PairDialog.ApproveDevice(this, _session)) ShowInfo("Approved. The new PC connects as soon as it confirms the numbers.");
+        RefreshSyncUi();
+    }
+
+    private async void Recover_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var url = ValidatedServerUrl();
+        if (url is null) return;
+        var key = AccountKeyDialog.EnterRecovery(this);
+        if (key is null) return;
+        await RunBusy(async () =>
+        {
+            try
+            {
+                var result = await DeviceSyncEngine.RecoverAsync(_session.Data, url, key, Environment.MachineName);
+                _session.Save();
+                ShowInfo($"Recovered. {result.EntriesChangedLocally} account(s) pulled; this PC is now a trusted device.");
+            }
+            finally { VaultSession.Zero(key); }
+        }, onError: () => { _session.Data.DeviceSync?.Wipe(); _session.Data.DeviceSync = null; });
         RefreshSyncUi();
     }
 
@@ -169,34 +228,37 @@ public partial class SettingsWindow : ChromeWindow
         if (_busy) return;
         await RunBusy(async () =>
         {
-            var result = await SyncEngine.SyncAsync(_session.Data);
-            if (result.Outcome == SyncOutcome.RemoteEmpty)
-            {
-                var answer = Ui.Ask(this, "The server has no vault for this key any more. Upload this machine's copy?", "Sync",
-                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
-                if (answer == MessageBoxResult.Yes) await SyncEngine.CreateRemoteAsync(_session.Data);
-            }
+            var result = await DeviceSyncEngine.SyncAsync(_session.Data);
             _session.Save();
             ShowInfo("Sync finished: " + result.Outcome);
         });
         RefreshSyncUi();
     }
 
-    private void ShowKey_Click(object sender, RoutedEventArgs e)
+    private async void RemoveDevice_Click(object sender, RoutedEventArgs e)
     {
-        if (_session.Data.Sync is null) return;
-        using var key = AccountKey.FromRaw(_session.Data.Sync.AccountKey);
-        AccountKeyDialog.Show(this, key.Format());
+        if (_busy || sender is not Button { Tag: DeviceInfo device }) return;
+        var answer = Ui.Ask(this,
+            $"Remove \"{device.Name}\"?\n\nThe vault key is rotated: that PC keeps whatever it already downloaded but can never read new changes, and it cannot write. Your other PCs pick up the new key on their next sync.",
+            "Remove PC", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+        await RunBusy(async () =>
+        {
+            await DeviceSyncEngine.RemoveDeviceAsync(_session.Data, device.Id);
+            _session.Save();
+            ShowInfo($"\"{device.Name}\" removed and the vault key rotated.");
+        });
+        RefreshSyncUi();
     }
 
     private void Disconnect_Click(object sender, RoutedEventArgs e)
     {
         var answer = Ui.Ask(this,
-            "This machine stops syncing and forgets the account key. The vault on the server and other devices are untouched. Your accounts stay on this machine.\n\nDisconnect?",
+            "This PC stops syncing and forgets its device key. It stays listed on the server until another PC removes it (which rotates the key). Your accounts stay on this PC.\n\nDisconnect?",
             "Disconnect", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
-        _session.Data.Sync?.Wipe();
-        _session.Data.Sync = null;
+        _session.Data.DeviceSync?.Wipe();
+        _session.Data.DeviceSync = null;
         _session.Save();
         ServerUrlBox.Text = string.Empty;
         RefreshSyncUi();
@@ -207,19 +269,26 @@ public partial class SettingsWindow : ChromeWindow
     {
         if (_busy) return;
         var answer = Ui.Ask(this,
-            "Deletes the encrypted vault from the server. Other devices using this key will stop receiving updates. Accounts on this machine are kept.\n\nDelete from server?",
+            "Deletes the account and the encrypted vault from the server. Every other PC stops syncing. Accounts on this PC are kept.\n\nDelete from server?",
             "Delete from server", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
         await RunBusy(async () =>
         {
-            await SyncEngine.DeleteRemoteAsync(_session.Data);
-            _session.Data.Sync?.Wipe();
-            _session.Data.Sync = null;
+            await DeviceSyncEngine.DeleteAccountAsync(_session.Data);
+            _session.Data.DeviceSync?.Wipe();
+            _session.Data.DeviceSync = null;
             _session.Save();
             ServerUrlBox.Text = string.Empty;
             ShowInfo("Deleted from the server and disconnected.");
         });
         RefreshSyncUi();
+    }
+
+    /// <summary>When the paper key changes while connected, the sync account's recovery identity must follow it.</summary>
+    private async Task PointSyncRecoveryAtAsync(KeySlot recoverySlot)
+    {
+        if (!_session.IsSyncConnected || recoverySlot.SyncSignPub is null || recoverySlot.SyncBoxPub is null) return;
+        await DeviceSyncEngine.UpdateRecoveryAsync(_session.Data, recoverySlot.SyncSignPub, recoverySlot.SyncBoxPub);
     }
 
     // ---------- backup ----------
@@ -239,8 +308,8 @@ public partial class SettingsWindow : ChromeWindow
 
         await RunBusy(async () =>
         {
-            // The backup carries entries and settings, never the sync account key.
-            var copy = new VaultData { Entries = _session.Data.Entries, Settings = _session.Data.Settings, Sync = null };
+            // The backup carries entries and settings, never device or sync keys.
+            var copy = new VaultData { Entries = _session.Data.Entries, Settings = _session.Data.Settings, Sync = null, DeviceSync = null };
             await Task.Run(() => VaultFile.ExportBackup(dlg.FileName, pw, copy));
             ShowInfo("Backup written to " + dlg.FileName);
         });
@@ -374,15 +443,17 @@ public partial class SettingsWindow : ChromeWindow
         if (answer != MessageBoxResult.Yes) return;
         var old = _session.Header.OfType(SlotType.Recovery).ToList();
         byte[]? key = null;
+        KeySlot? created = null;
         await RunBusy(async () =>
         {
-            await Task.Run(() => _session.AddSlot(vmk =>
+            created = await Task.Run(() => _session.AddSlot(vmk =>
             {
                 var (slot, raw) = KeySlots.NewRecovery(vmk);
                 key = raw;
                 return slot;
             }));
             foreach (var s in old) _session.RemoveSlot(s);
+            await PointSyncRecoveryAtAsync(created);
         });
         if (key is not null)
         {

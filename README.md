@@ -1,75 +1,89 @@
 # Warden
 
-A Windows two-factor authenticator (TOTP/HOTP) with an encrypted local vault and optional
-zero-knowledge sync, built on the Mullvad idea: **one random key is your whole account.**
-No email, no password on the server, nothing to log.
+A Windows two-factor authenticator (TOTP/HOTP) with an encrypted local vault, a login that lives in your
+PC's security chip instead of in your head, and sync between your PCs that works like a web of trust:
+**a new PC gets in when a PC you already trust approves it.** No email, no password, no account.
 
-Status: v0.1, personal use. Audited by nobody yet. Keep your important accounts' 2FA on a
-second device until this has had time and eyes on it.
+Status: v0.2, personal use. Audited by nobody yet. Keep your important accounts' 2FA on a second device
+until this has had time and eyes on it.
 
 ## What it does
 
-- Stores TOTP/HOTP secrets in a vault file encrypted with your passphrase.
-- Shows live codes with a countdown; click a code to copy it. The clipboard entry is kept out of
+- Stores TOTP/HOTP secrets in a vault file encrypted with a random master key.
+- Shows live codes with a countdown ring; click a code to copy it. The clipboard entry is kept out of
   Windows clipboard history and cloud clipboard, and cleared after 20 s (configurable).
 - Add accounts by scanning the QR code on your screen, pasting an `otpauth://` link, or typing the key.
 - Auto-locks after idle time and when Windows locks (Win+L). Locking wipes keys and secrets from memory.
 - Encrypted backups (export/import).
-- Optional sync between your machines through a tiny server that cannot read anything.
+- Optional sync between your PCs through a tiny server that cannot read anything.
 
-## Security model
+## The login
 
-### Local vault (`%LOCALAPPDATA%\Warden\vault.wrdn`)
+The vault is encrypted with a random 256-bit master key. That key is never typed; it is wrapped by one
+or more **unlock methods**, each stored as a slot in the vault header (the same idea as LUKS key slots).
+Any slot opens the vault; adding or removing one rewrites only the header.
 
-| Layer | Choice |
-|---|---|
-| Key derivation | Argon2id, 3 passes, 256 MiB (libsodium "moderate"), 16-byte random salt |
-| Encryption | XChaCha20-Poly1305 (AEAD) via libsodium |
-| Header binding | Magic, version and KDF parameters are authenticated as associated data; a tampered header fails, it is not honoured |
-| Header bounds | Argon2 parameters from the file are range-checked before use so a hostile file cannot demand 2 GB of RAM |
-| Writes | Atomic: temp file then replace; previous version kept as `vault.wrdn.bak` |
-| Passphrase handling | `PasswordBox.SecurePassword` → UTF-8 bytes → zeroed after key derivation; never a managed `string` |
-| Memory | Derived key and each secret are zeroed on lock; HMAC buffers are zeroed after each code |
+| Method | How it works | When to use it |
+|---|---|---|
+| **PIN · this PC** (default) | An RSA-2048 key is created *inside this PC's TPM* (Microsoft Platform Crypto Provider), non-exportable, with your PIN as its authorization value. The master key is RSA-OAEP-wrapped under it. The TPM checks the PIN itself and applies its dictionary-attack lockout (32 failures, then hours), so a 6-digit PIN is not brute-forceable the way a 6-digit password would be. The wrap is useless on any other machine or Windows account. Warden adds its own 5-strikes/30-second pause so a typo storm cannot walk the TPM into its lockout. | Daily use. |
+| **Recovery key** | 35 characters (160 bits + checksum) created with every vault and shown once. HKDF → KEK → wraps the master key. Also derives the sync recovery identity (below). | Paper, in a drawer. The PC dies, Windows is reinstalled, you forget the PIN. |
+| **Passphrase** | Argon2id (3 passes, 256 MiB) → KEK. Optional. | If you want something that works on any PC without paper. |
+| Security key | FIDO2 hmac-secret slot type is defined but switched off until it can be tested on real hardware. | Later. |
 
-### Sync (optional)
+At least one portable method (passphrase or recovery key) must always remain.
+
+Older passphrase-only vaults (format 1) are migrated on first unlock and offered a PIN.
+
+## Sync between your PCs (device trust)
 
 ```
-account key (160 random bits, shown as 7×5 Base32 chars + checksum)
- ├─ HKDF("warden/v1/vault-key")  → 256-bit key that encrypts the sync blob   (never leaves the client)
- ├─ HKDF("warden/v1/sign-seed")  → Ed25519 keypair that signs every request (private half never leaves)
- └─ account id = SHA-256(Ed25519 public key)                                 (the only identifier the server knows)
+account                     recovery identity  = Ed25519 + X25519 keys derived from the paper recovery key
+ ├─ devices[]               each PC: Ed25519 (signs requests) + X25519 (receives keys), id = SHA-256(sign pub)
+ ├─ epoch, wrapped{}        the vault key, sealed (crypto_box_seal) once per device and once for recovery
+ └─ version, blob           entries encrypted with the vault key; AD = account | epoch | version
 ```
 
-- The server stores per account: public key, a version counter, one ciphertext blob. Nothing else.
-  It cannot decrypt the blob, and it cannot be convinced to accept a write without the signing key.
-- Every request is signed over `METHOD\npath\ntimestamp\nsha256(body)`; the server rejects
-  timestamps more than 5 minutes off, bad signatures, and writes whose base version is stale (409
-  carrying the current blob, so the client merges and retries).
-- The blob's version is bound into the AEAD associated data, and the client refuses to accept a
-  version lower than one it has already seen, so a server cannot roll you back or swap blobs.
-- Account squatting is impossible: the account id must equal the hash of the public key presented at
-  creation, and only the holder of the private key can ever write to it.
-- Merge is per-entry, last write wins, with tombstones so a deletion is not resurrected by a stale device.
+- **Start syncing** on the first PC: it generates a vault key, seals it to itself and to the recovery
+  identity, and uploads the encrypted entries. The account id is SHA-256 of the recovery signing key.
+- **Pair a new PC**: the new PC generates its keys and gets an 8-character rendezvous code from the server.
+  On a trusted PC you type the code, see the new PC's name and **six check digits**, and approve. The
+  trusted PC seals the vault key to the new PC's X25519 key and sends it through the server in a
+  `crypto_box` only the new PC can open. The new PC shows the same six digits (both sides compute them
+  from their X25519 shared secret); if the server swapped a key, the digits differ. Codes expire in 10 minutes.
+- **Remove a PC**: a trusted PC generates a *new* vault key, re-encrypts the vault, seals the new key to every
+  remaining PC and to recovery, and uploads all of it in one transaction. The removed PC's signature is
+  no longer accepted and it holds no wrap for the new epoch: blind from then on.
+- **Recover**: on a blank PC, type the paper recovery key. It derives the recovery identity, finds the
+  account (the server keeps an index readable only with a signature from that key), unseals the vault key,
+  registers the PC as a device, and pulls everything.
+- **New recovery key**: generating one in Settings re-points the sync account's recovery identity at it.
+- Every request is signed over `METHOD\npath\ntimestamp\nsha256(body)`; stale timestamps, unknown keys,
+  stale versions and stale epochs are rejected. Clients refuse version or epoch rollbacks.
 - The Worker has observability (request logging) turned off in `wrangler.toml`. Keep it off.
+
+The server stores per account: public keys, sealed vault keys, a version counter and ciphertext. Nothing else.
 
 ### What this does **not** protect against
 
-- Malware or an administrator on the machine while the vault is unlocked. Any desktop authenticator,
-  Proton's included, has the same limit. Phone-based 2FA (2FAS, hardware keys) is stronger for high-value accounts.
-- Someone who gets your account key. It is the whole account; treat it like a bank password written on paper.
-- Losing both the passphrase and the account key. There is no recovery by design.
+- Malware or an administrator on the machine while the vault is unlocked. Any desktop authenticator has
+  the same limit. Phone-based 2FA or hardware keys are stronger for high-value accounts.
+- Someone who has your paper recovery key. It opens the vault and rejoins sync; treat it like a bank card.
+- Losing the PC *and* the recovery key *and* every other trusted PC. There is no recovery by design.
+- Approving a pairing without comparing the six digits.
 - .NET's garbage collector copying secrets before they are zeroed. Zeroing is best effort in managed code.
-- Bugs. Nobody has audited this. The crypto primitives are libsodium's and .NET's; the glue is mine.
+- Bugs. Nobody has audited this. The crypto primitives are libsodium's, Windows CNG's and .NET's; the glue is mine.
 
 ## Layout
 
 ```
-src/Warden.Core       TOTP/HOTP (RFC 6238/4226), Base32, otpauth URIs, vault format, sync client + merge
-src/Warden.App        WPF app (.NET 8, Windows)
-server/               Cloudflare Worker + Durable Object sync server (TypeScript, ~250 lines)
-tests/                xUnit: RFC test vectors, vault tamper tests, key format, merge, and a live server round-trip
-tools/SeedVault       Dev helper that creates a sample vault (and optionally a remote one)
-tools/ui-smoke.ps1    Launches the app against the sample vault and screenshots it
+src/Warden.Core       TOTP/HOTP (RFC 6238/4226), Base32, otpauth URIs, vault format + key slots, device-trust sync
+src/Warden.App        WPF app (.NET 8, Windows): custom chrome, TPM key store, pairing dialogs
+server/               Cloudflare Worker + Durable Objects sync server (TypeScript)
+tests/                xUnit: RFC vectors, vault/slot tamper tests, merge, and live protocol round-trips
+tools/SeedVault       Dev helper: sample vault (optionally with a sync account)
+tools/PairProbe       Dev helper: plays a "new PC" pairing in, for testing the approval UI
+tools/ui-full.ps1     Keystroke walkthrough of the whole app with assertions (creates a vault with a TPM PIN)
+tools/ui-pair.ps1     Keystroke walkthrough of approving a new PC
 ```
 
 ## Build and run
@@ -99,8 +113,7 @@ $env:WARDEN_SYNC_URL = "http://localhost:8787"; dotnet test
 
 ## Deploying the sync server (free)
 
-The server runs on Cloudflare Workers with a SQLite-backed Durable Object. Both are included in the
-free plan; a personal vault is a few KB and a few requests a day, nowhere near the limits.
+Cloudflare Workers + SQLite-backed Durable Objects, both in the free plan.
 
 ```powershell
 cd server
@@ -109,8 +122,8 @@ npx wrangler login          # opens a browser; create a free Cloudflare account 
 npm run deploy              # prints https://warden-sync.<your-subdomain>.workers.dev
 ```
 
-Then in Warden: Settings → Server URL → paste that address → **Create new sync account**. Write the
-35-character key down. On another machine: install Warden, same URL, **Connect with an existing key**.
+Then in Warden: Settings → Sync → Server URL → **Start syncing from this PC**. On another PC: same URL,
+**Pair with another PC**, and approve it from the first one (Ctrl+P).
 
 Only `https://` server URLs are accepted; `http://` works for `localhost` only.
 
@@ -122,12 +135,13 @@ Only `https://` server URLs are accepted; `http://` works for `localhost` only.
 | Enter (in search) | Copy the first match |
 | Ctrl+N | Add account |
 | Ctrl+S | Sync now |
+| Ctrl+P | Approve a new PC |
 | Ctrl+, | Settings |
 | Ctrl+L | Lock |
 | F2 / Delete | Edit / delete the selected row |
 
 ## Not yet
 
-Google Authenticator bulk import (`otpauth-migration://`), Windows Hello quick unlock, a system tray
-mode, QR display for moving an account to a phone, code signing. Ideas welcome; this is a private
-project for now.
+FIDO2 security keys as an unlock method (needs hardware to test), Windows Hello (not available on this
+machine's policy), Google Authenticator bulk import, a system tray mode, QR display for moving an account
+to a phone, code signing.

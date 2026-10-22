@@ -9,8 +9,10 @@ public sealed class VaultData
     public int Schema { get; set; } = 1;
     public List<OtpEntry> Entries { get; set; } = new();
     public AppSettings Settings { get; set; } = new();
-    /// <summary>Null until the user connects this vault to a sync account.</summary>
+    /// <summary>Null until the user connects this vault to a sync account (legacy single-key sync).</summary>
     public SyncSettings? Sync { get; set; }
+    /// <summary>Device-trust sync (per-device keys, pairing, rotation). Replaces <see cref="Sync"/>.</summary>
+    public Warden.Core.Sync.DeviceSyncSettings? DeviceSync { get; set; }
 
     public IEnumerable<OtpEntry> LiveEntries => Entries.Where(e => !e.Deleted);
 
@@ -31,6 +33,7 @@ public sealed class VaultData
         foreach (var e in Entries) e.Wipe();
         Entries.Clear();
         Sync?.Wipe();
+        DeviceSync?.Wipe();
     }
 }
 

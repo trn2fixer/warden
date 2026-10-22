@@ -2,14 +2,28 @@ name = "warden-sync"
 main = "src/index.ts"
 compatibility_date = "2025-10-01"
 
-# One Durable Object per account: strongly consistent, so the version check in PUT is a real transaction.
+# One Durable Object per account: strongly consistent, so version checks and key rotation are real transactions.
 [[durable_objects.bindings]]
 name = "VAULTS"
 class_name = "VaultObject"
 
+# One short-lived object per pairing code (10 minutes).
+[[durable_objects.bindings]]
+name = "PAIRINGS"
+class_name = "PairingObject"
+
+# Singleton: recovery public key -> account id, readable only with a signature from that key.
+[[durable_objects.bindings]]
+name = "INDEX"
+class_name = "IndexObject"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["VaultObject"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["PairingObject", "IndexObject"]
 
 # Keep it off. Turning this on stores request logs (including client IPs) at Cloudflare.
 [observability]

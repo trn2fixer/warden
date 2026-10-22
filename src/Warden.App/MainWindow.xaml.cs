@@ -16,6 +16,7 @@ public partial class MainWindow : ChromeWindow
     public static readonly RoutedCommand SearchCommand = new();
     public static readonly RoutedCommand SyncCommand = new();
     public static readonly RoutedCommand SettingsCommand = new();
+    public static readonly RoutedCommand ApproveCommand = new();
 
     private readonly VaultSession _session;
     private readonly List<EntryRow> _rows = new();
@@ -38,6 +39,7 @@ public partial class MainWindow : ChromeWindow
         CommandBindings.Add(new CommandBinding(SearchCommand, (_, _) => { SearchBox.Focus(); SearchBox.SelectAll(); }));
         CommandBindings.Add(new CommandBinding(SyncCommand, (_, _) => RequestSync(immediate: true)));
         CommandBindings.Add(new CommandBinding(SettingsCommand, (_, _) => Settings_Click(this, new RoutedEventArgs())));
+        CommandBindings.Add(new CommandBinding(ApproveCommand, (_, _) => ApproveNewPc()));
 
         _syncStatusHandler = status => Dispatcher.BeginInvoke(() => { if (!_closed) SetSyncStatus(status); });
         _session.SyncStatusChanged += _syncStatusHandler;
@@ -280,6 +282,14 @@ public partial class MainWindow : ChromeWindow
     private void Sync_Click(object sender, RoutedEventArgs e) => RequestSync(immediate: true);
 
     private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings(startAddPin: false);
+
+    /// <summary>Ctrl+P: approve a new PC straight from the main window (Settings has the same button).</summary>
+    private void ApproveNewPc()
+    {
+        if (!_session.IsSyncConnected) { OpenSettings(startAddPin: false); return; }
+        using var busy = Ui.Busy();
+        if (PairDialog.ApproveDevice(this, _session)) RequestSync(immediate: true);
+    }
 
     public void OpenSettings(bool startAddPin)
     {
