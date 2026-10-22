@@ -1,12 +1,13 @@
 using System.Windows;
 using System.Windows.Controls;
+using Warden.App.Controls;
 using Warden.App.Services;
 using Warden.Core.Sync;
 
 namespace Warden.App;
 
 /// <summary>Shows a freshly generated account key (and makes the user acknowledge it), or asks for an existing one.</summary>
-public partial class AccountKeyDialog : Window
+public partial class AccountKeyDialog : ChromeWindow
 {
     private readonly bool _showMode;
     public AccountKey? EnteredKey { get; private set; }
@@ -19,14 +20,14 @@ public partial class AccountKeyDialog : Window
 
         if (_showMode)
         {
-            HeadingText.Text = "Your account key";
-            BodyText.Text = "This is the whole account: no email, no password. Anyone with this key can read and change your codes; without it, nobody can, including the server. Store it offline. It will not be shown again unless you open Settings on an unlocked device.";
+            Title = Chrome.Title = "Your account key";
+            BodyText.Text = "This is the whole account: no email, no password. Anyone with this key can read and change your codes; without it nobody can, including the server. Store it offline. You can see it again later in Settings on an unlocked device.";
             KeyText.Text = keyToShow;
             EnterPanel.Visibility = Visibility.Collapsed;
         }
         else
         {
-            HeadingText.Text = "Connect with account key";
+            Title = Chrome.Title = "Connect with account key";
             BodyText.Text = "Enter the 35-character key from your other device (Settings → Show account key).";
             ShowPanel.Visibility = AckBox.Visibility = Visibility.Collapsed;
             EnterPanel.Visibility = Visibility.Visible;
@@ -53,11 +54,13 @@ public partial class AccountKeyDialog : Window
         {
             key!.Dispose();
             EnterHint.Text = "Key looks valid.";
+            EnterHint.Foreground = (System.Windows.Media.Brush)FindResource("OkBrush");
             OkButton.IsEnabled = true;
         }
         else
         {
             EnterHint.Text = EnterBox.Text.Trim().Length == 0 ? string.Empty : error;
+            EnterHint.Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush");
             OkButton.IsEnabled = false;
         }
     }

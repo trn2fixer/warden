@@ -1,63 +1,90 @@
-﻿<Window x:Class="Warden.App.EntryDialog"
+<controls:ChromeWindow x:Class="Warden.App.EntryDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Style="{StaticResource {x:Type Window}}"
-        Width="460" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
-    <StackPanel Margin="22,18,22,18">
-        <TextBlock x:Name="HeadingText" Text="Add account" Style="{StaticResource H1}"/>
+        xmlns:controls="clr-namespace:Warden.App.Controls"
+        Width="480" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+        <DockPanel>
+            <controls:TitleBar x:Name="Chrome" DockPanel.Dock="Top" Title="Add account" ShowMinimize="False"/>
+            <StackPanel Margin="24,18,24,20">
 
-        <StackPanel x:Name="QuickPanel" Orientation="Horizontal" Margin="0,10,0,4">
-            <Button Content="_Scan QR code on screen" Click="Scan_Click" ToolTip="Moves Warden aside for a moment, screenshots all monitors, and reads any QR code it finds (Alt+S)"/>
-            <Button Content="_Paste otpauth:// link" Margin="8,0,0,0" Click="PasteUri_Click" ToolTip="Alt+P"/>
-        </StackPanel>
-        <TextBlock x:Name="QuickHint" Style="{StaticResource Muted}" Text="Or type the details below."/>
+                <!-- Quick ways in -->
+                <Grid x:Name="QuickPanel" Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Margin="0,0,5,0" Click="Scan_Click" Padding="12,10"
+                            ToolTip="Moves Warden aside for a moment, screenshots all monitors, and reads any QR code it finds (Alt+S)">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8B8;" Foreground="{StaticResource Accent2Brush}" Margin="0,0,9,0"/>
+                            <AccessText Text="_Scan QR on screen"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="1" Margin="5,0,0,0" Click="PasteUri_Click" Padding="12,10" ToolTip="Paste an otpauth:// link from the clipboard (Alt+P)">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE77F;" Foreground="{StaticResource Accent2Brush}" Margin="0,0,9,0"/>
+                            <AccessText Text="_Paste otpauth link"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+                <TextBlock x:Name="QuickHint" Style="{StaticResource Muted}" Text="Or type the details below." Margin="0,0,0,2"/>
 
-        <TextBlock Text="Issuer (the service, e.g. GitHub)" Style="{StaticResource Label}"/>
-        <TextBox x:Name="IssuerBox"/>
-        <TextBlock Text="Account (your username or email)" Style="{StaticResource Label}"/>
-        <TextBox x:Name="LabelBox"/>
-        <TextBlock Text="Secret key (Base32, from the setup page)" Style="{StaticResource Label}"/>
-        <TextBox x:Name="SecretBox" FontFamily="Cascadia Mono, Consolas" CharacterCasing="Upper"/>
+                <TextBlock Text="ISSUER (the service, e.g. GitHub)" Style="{StaticResource Label}"/>
+                <TextBox x:Name="IssuerBox"/>
+                <TextBlock Text="ACCOUNT (your username or email)" Style="{StaticResource Label}"/>
+                <TextBox x:Name="LabelBox"/>
+                <TextBlock Text="SECRET KEY (Base32, from the setup page)" Style="{StaticResource Label}"/>
+                <TextBox x:Name="SecretBox" FontFamily="Cascadia Mono, Consolas" CharacterCasing="Upper"/>
 
-        <Expander x:Name="Advanced" Header="Advanced" Margin="0,12,0,0">
-            <Grid Margin="0,8,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Grid.Column="0" Text="Type" Style="{StaticResource Label}"/>
-                <ComboBox x:Name="TypeBox" Grid.Row="1" Grid.Column="0" Margin="0,0,8,0" SelectionChanged="Type_Changed">
-                    <ComboBoxItem Content="Time-based (TOTP)" IsSelected="True"/>
-                    <ComboBoxItem Content="Counter-based (HOTP)"/>
-                </ComboBox>
-                <TextBlock Grid.Row="0" Grid.Column="1" Text="Algorithm" Style="{StaticResource Label}"/>
-                <ComboBox x:Name="AlgoBox" Grid.Row="1" Grid.Column="1">
-                    <ComboBoxItem Content="SHA1 (default)" IsSelected="True"/>
-                    <ComboBoxItem Content="SHA256"/>
-                    <ComboBoxItem Content="SHA512"/>
-                </ComboBox>
-                <TextBlock Grid.Row="2" Grid.Column="0" Text="Digits" Style="{StaticResource Label}"/>
-                <ComboBox x:Name="DigitsBox" Grid.Row="3" Grid.Column="0" Margin="0,0,8,0">
-                    <ComboBoxItem Content="6" IsSelected="True"/>
-                    <ComboBoxItem Content="7"/>
-                    <ComboBoxItem Content="8"/>
-                </ComboBox>
-                <TextBlock x:Name="PeriodLabel" Grid.Row="2" Grid.Column="1" Text="Period (seconds)" Style="{StaticResource Label}"/>
-                <TextBox x:Name="PeriodBox" Grid.Row="3" Grid.Column="1" Text="30"/>
-            </Grid>
-        </Expander>
+                <Expander x:Name="Advanced" Margin="0,14,0,0" Style="{StaticResource {x:Type Expander}}">
+                    <Expander.Header>
+                        <TextBlock Text="Advanced" Style="{StaticResource Muted}" FontWeight="SemiBold"/>
+                    </Expander.Header>
+                    <Grid Margin="0,6,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Text="TYPE" Style="{StaticResource Label}" Margin="0,4,0,6"/>
+                        <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal">
+                            <RadioButton x:Name="TotpPill" Style="{StaticResource Pill}" Content="Time-based (TOTP)" IsChecked="True" Checked="Type_Changed"/>
+                            <RadioButton x:Name="HotpPill" Style="{StaticResource Pill}" Content="Counter-based (HOTP)" Checked="Type_Changed"/>
+                        </StackPanel>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="ALGORITHM" Style="{StaticResource Label}"/>
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="DIGITS" Style="{StaticResource Label}" Margin="10,12,0,5"/>
+                        <ComboBox x:Name="AlgoBox" Grid.Row="3" Grid.Column="0">
+                            <ComboBoxItem Content="SHA1 (default)" IsSelected="True"/>
+                            <ComboBoxItem Content="SHA256"/>
+                            <ComboBoxItem Content="SHA512"/>
+                        </ComboBox>
+                        <ComboBox x:Name="DigitsBox" Grid.Row="3" Grid.Column="1" Margin="10,0,0,0">
+                            <ComboBoxItem Content="6" IsSelected="True"/>
+                            <ComboBoxItem Content="7"/>
+                            <ComboBoxItem Content="8"/>
+                        </ComboBox>
+                    </Grid>
+                </Expander>
+                <StackPanel x:Name="PeriodPanel" Visibility="Collapsed">
+                    <TextBlock x:Name="PeriodLabel" Text="PERIOD (seconds)" Style="{StaticResource Label}"/>
+                    <TextBox x:Name="PeriodBox" Text="30" Width="140" HorizontalAlignment="Left"/>
+                </StackPanel>
 
-        <TextBlock x:Name="ErrorText" Foreground="{StaticResource DangerBrush}" Margin="0,10,0,0" Visibility="Collapsed"/>
+                <Border x:Name="ErrorBox" Background="{StaticResource DangerSoftBrush}" CornerRadius="8" Padding="12,8" Margin="0,12,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="ErrorText" Foreground="{StaticResource DangerBrush}" FontSize="12"/>
+                </Border>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button Content="Cancel" IsCancel="True" MinWidth="80" Margin="0,0,8,0"/>
-            <Button x:Name="SaveButton" Content="Save" Style="{StaticResource Primary}" IsDefault="True" MinWidth="80" Click="Save_Click"/>
-        </StackPanel>
-    </StackPanel>
-</Window>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+                    <Button Content="Cancel" IsCancel="True" MinWidth="84" Margin="0,0,8,0"/>
+                    <Button x:Name="SaveButton" Content="Save" Style="{StaticResource Primary}" IsDefault="True" MinWidth="100" Click="Save_Click"/>
+                </StackPanel>
+            </StackPanel>
+        </DockPanel>
+    </Border>
+</controls:ChromeWindow>

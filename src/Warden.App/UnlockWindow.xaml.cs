@@ -1,12 +1,13 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using Microsoft.Win32;
+using Warden.App.Controls;
 using Warden.App.Services;
 using Warden.Core;
 
 namespace Warden.App;
 
-public partial class UnlockWindow : Window
+public partial class UnlockWindow : ChromeWindow
 {
     private readonly VaultSession _session;
     private bool _busy;
@@ -19,7 +20,8 @@ public partial class UnlockWindow : Window
         bool exists = VaultSession.VaultExists(session.Path);
         UnlockPanel.Visibility = exists ? Visibility.Visible : Visibility.Collapsed;
         CreatePanel.Visibility = exists ? Visibility.Collapsed : Visibility.Visible;
-        SubtitleText.Text = exists ? "Enter your passphrase to unlock." : "No vault on this machine yet. Create one.";
+        HeadingText.Text = exists ? "Unlock Warden" : "Create your vault";
+        SubtitleText.Text = exists ? "Enter your passphrase to see your codes." : "No vault on this machine yet. Choose a passphrase to start.";
         VaultPathText.Text = session.Path;
 
         Loaded += (_, _) => (exists ? UnlockPassword : NewPassword).Focus();
@@ -55,8 +57,8 @@ public partial class UnlockWindow : Window
     {
         var weak = Passphrase.Weakness(NewPassword.SecurePassword);
         bool match = NewPassword2.SecurePassword.Length > 0 && Passphrase.Equal(NewPassword.SecurePassword, NewPassword2.SecurePassword);
-        StrengthText.Text = weak ?? (NewPassword2.SecurePassword.Length == 0 ? "Repeat the passphrase below." : match ? "Passphrases match." : "Passphrases do not match yet.");
-        StrengthText.Foreground = weak is null && match ? (System.Windows.Media.Brush)FindResource("OkBrush") : (System.Windows.Media.Brush)FindResource("MutedBrush");
+        StrengthText.Text = weak ?? (NewPassword2.SecurePassword.Length == 0 ? "Good. Now repeat it below." : match ? "Passphrases match." : "Passphrases do not match yet.");
+        StrengthText.Foreground = (System.Windows.Media.Brush)FindResource(weak is null && match ? "OkBrush" : "MutedBrush");
         CreateButton.IsEnabled = weak is null && match;
     }
 
@@ -84,17 +86,16 @@ public partial class UnlockWindow : Window
     private async void Restore_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var dlg = new OpenFileDialog { Title = "Choose a Warden backup", Filter = "Warden backup (*.wrdn)|*.wrdn|All files|*.*" };
-        if (dlg.ShowDialog(this) != true) return;
-
-        var backupPw = PassphraseDialog.Ask(this, "Backup passphrase", "Enter the passphrase the backup was exported with.");
-        if (backupPw is null) return;
-
         if (Passphrase.Weakness(NewPassword.SecurePassword) is not null || !Passphrase.Equal(NewPassword.SecurePassword, NewPassword2.SecurePassword))
         {
             ShowError("First choose (and repeat) the passphrase for the new vault above, then restore.");
             return;
         }
+        var dlg = new OpenFileDialog { Title = "Choose a Warden backup", Filter = "Warden backup (*.wrdn)|*.wrdn|All files|*.*" };
+        if (dlg.ShowDialog(this) != true) return;
+
+        var backupPw = PassphraseDialog.Ask(this, "Backup passphrase", "Enter the passphrase the backup was exported with.");
+        if (backupPw is null) return;
         var newPw = Passphrase.ToUtf8(NewPassword.SecurePassword);
 
         SetBusy(true);
@@ -119,16 +120,17 @@ public partial class UnlockWindow : Window
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        BusyText.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        if (busy) ErrorText.Visibility = Visibility.Collapsed;
+        BusyPanel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (busy) ErrorBox.Visibility = Visibility.Collapsed;
         UnlockButton.IsEnabled = !busy;
-        CreateButton.IsEnabled = !busy && CreatePanel.Visibility == Visibility.Visible && Passphrase.Weakness(NewPassword.SecurePassword) is null;
+        CreateButton.IsEnabled = !busy && CreatePanel.Visibility == Visibility.Visible && Passphrase.Weakness(NewPassword.SecurePassword) is null
+                                 && Passphrase.Equal(NewPassword.SecurePassword, NewPassword2.SecurePassword);
         Cursor = busy ? System.Windows.Input.Cursors.Wait : null;
     }
 
     private void ShowError(string message)
     {
         ErrorText.Text = message;
-        ErrorText.Visibility = Visibility.Visible;
+        ErrorBox.Visibility = Visibility.Visible;
     }
 }

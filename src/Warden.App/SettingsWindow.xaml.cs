@@ -2,13 +2,14 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using Microsoft.Win32;
+using Warden.App.Controls;
 using Warden.App.Services;
 using Warden.Core;
 using Warden.Core.Sync;
 
 namespace Warden.App;
 
-public partial class SettingsWindow : Window
+public partial class SettingsWindow : ChromeWindow
 {
     private readonly VaultSession _session;
     private bool _busy;
@@ -39,13 +40,19 @@ public partial class SettingsWindow : Window
         {
             var sync = _session.Data.Sync!;
             var last = sync.LastSyncAt > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(sync.LastSyncAt).ToLocalTime().ToString("g") : "never";
-            SyncStatusText.Text = $"Connected · server version {sync.LastVersion} · last sync {last}";
-            SyncStatusText.Foreground = (System.Windows.Media.Brush)FindResource("OkBrush");
+            SyncStatusText.Text = $"Server version {sync.LastVersion} · last sync {last}";
+            SyncStatusText.Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush");
+            SyncChipText.Text = "Connected";
+            SyncChipText.Foreground = (System.Windows.Media.Brush)FindResource("OkBrush");
+            SyncChip.Background = (System.Windows.Media.Brush)FindResource("OkSoftBrush");
         }
         else
         {
             SyncStatusText.Text = "Not connected. Codes live only on this machine.";
             SyncStatusText.Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush");
+            SyncChipText.Text = "Local only";
+            SyncChipText.Foreground = (System.Windows.Media.Brush)FindResource("MutedBrush");
+            SyncChip.Background = (System.Windows.Media.Brush)FindResource("TrackBrush");
         }
     }
 
@@ -289,7 +296,7 @@ public partial class SettingsWindow : Window
     {
         _busy = true;
         Cursor = System.Windows.Input.Cursors.Wait;
-        ErrorText.Visibility = InfoText.Visibility = Visibility.Collapsed;
+        ErrorBox.Visibility = InfoBox.Visibility = Visibility.Collapsed;
         using var busy = Ui.Busy();   // defer any lock until this operation has finished
         try { await work(); }
         catch (SyncException ex) { onError?.Invoke(); ShowError(ex.Message); }
@@ -305,14 +312,14 @@ public partial class SettingsWindow : Window
     private void ShowError(string message)
     {
         ErrorText.Text = message;
-        ErrorText.Visibility = Visibility.Visible;
-        InfoText.Visibility = Visibility.Collapsed;
+        ErrorBox.Visibility = Visibility.Visible;
+        InfoBox.Visibility = Visibility.Collapsed;
     }
 
     private void ShowInfo(string message)
     {
         InfoText.Text = message;
-        InfoText.Visibility = Visibility.Visible;
-        ErrorText.Visibility = Visibility.Collapsed;
+        InfoBox.Visibility = Visibility.Visible;
+        ErrorBox.Visibility = Visibility.Collapsed;
     }
 }

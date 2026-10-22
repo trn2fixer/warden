@@ -3,12 +3,13 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Warden.App.Controls;
 using Warden.App.Services;
 using Warden.Core;
 
 namespace Warden.App;
 
-public partial class MainWindow : Window
+public partial class MainWindow : ChromeWindow
 {
     public static readonly RoutedCommand LockCommand = new();
     public static readonly RoutedCommand AddCommand = new();
@@ -38,7 +39,7 @@ public partial class MainWindow : Window
         CommandBindings.Add(new CommandBinding(SyncCommand, (_, _) => RequestSync(immediate: true)));
         CommandBindings.Add(new CommandBinding(SettingsCommand, (_, _) => Settings_Click(this, new RoutedEventArgs())));
 
-        _syncStatusHandler = status => Dispatcher.BeginInvoke(() => { if (!_closed) SyncText.Text = status; });
+        _syncStatusHandler = status => Dispatcher.BeginInvoke(() => { if (!_closed) SetSyncStatus(status); });
         _session.SyncStatusChanged += _syncStatusHandler;
 
         _tick.Tick += (_, _) => OnTick();
@@ -90,9 +91,13 @@ public partial class MainWindow : Window
         _visible.Clear();
         foreach (var r in _rows.Where(r => r.Matches(filter))) _visible.Add(r);
 
-        EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        List.Visibility = _rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        CountText.Text = _rows.Count == 1 ? "1 account" : $"{_rows.Count} accounts" + (filter.Length > 0 ? $" · {_visible.Count} shown" : string.Empty);
+        bool empty = _rows.Count == 0;
+        EmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        List.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        NoResults.Visibility = !empty && _visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CountText.Text = (_rows.Count == 1 ? "1 account" : $"{_rows.Count} accounts") + (filter.Length > 0 ? $" · {_visible.Count} shown" : string.Empty);
+        Chrome.Subtitle = _rows.Count == 0 ? string.Empty : CountText.Text;
     }
 
     private void OnTick()
@@ -111,7 +116,17 @@ public partial class MainWindow : Window
     private void UpdateSyncUi()
     {
         SyncButton.Visibility = _session.IsSyncConnected ? Visibility.Visible : Visibility.Collapsed;
-        if (!_session.IsSyncConnected) SyncText.Text = "Local only · not synced";
+        if (!_session.IsSyncConnected) SetSyncStatus("Local only · not synced");
+    }
+
+    private void SetSyncStatus(string status)
+    {
+        SyncText.Text = status;
+        var key = status.StartsWith("Sync failed", StringComparison.Ordinal) ? "DangerBrush"
+                : status.StartsWith("Synced", StringComparison.Ordinal) ? "OkBrush"
+                : status.StartsWith("Syncing", StringComparison.Ordinal) ? "AccentBrush"
+                : "MutedBrush";
+        SyncDot.Fill = (System.Windows.Media.Brush)FindResource(key);
     }
 
     private CancellationToken ResetSyncCts()
@@ -197,13 +212,41 @@ public partial class MainWindow : Window
 
     private void Card_Click(object sender, MouseButtonEventArgs e)
     {
+        // Ignore clicks that were on a button inside the card (Next ›, More).
+        if (e.OriginalSource is DependencyObject source && FindAncestor<Button>(source) is not null) return;
         if (RowOf(sender) is { } row) CopyCode(row);
+    }
+
+    private static T? FindAncestor<T>(DependencyObject node) where T : DependencyObject
+    {
+        while (node is not null)
+        {
+            if (node is T hit) return hit;
+            node = System.Windows.Media.VisualTreeHelper.GetParent(node);
+        }
+        return null;
     }
 
     private void Card_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
         // Make sure the menu items can find the row even though the ContextMenu is not in the visual tree.
         if (sender is Border { ContextMenu: { } menu, DataContext: EntryRow row }) menu.DataContext = row;
+    }
+
+    /// <summary>The "…" button: open the card's context menu anchored to the button.</summary>
+    private void More_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button) return;
+        DependencyObject? node = button;
+        while (node is not null && node is not Border { ContextMenu: not null }) node = System.Windows.Media.VisualTreeHelper.GetParent(node);
+        if (node is Border { ContextMenu: { } menu } card)
+        {
+            menu.DataContext = card.DataContext;
+            menu.PlacementTarget = button;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+        e.Handled = true;
     }
 
     private void MenuCopy_Click(object sender, RoutedEventArgs e) { if (RowOf(sender) is { } row) CopyCode(row); }

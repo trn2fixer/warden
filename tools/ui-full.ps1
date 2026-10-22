@@ -22,11 +22,16 @@ function Check($ok, $what) { if ($ok) { Write-Output "PASS  $what" } else { Writ
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
 public static class Fg {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   public static uint Pid() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
+  public static int[] Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return new int[] { r.Left, r.Top, r.Right, r.Bottom }; }
 }
 "@
+[Fg]::SetProcessDPIAware() | Out-Null   # window rects and screen capture both in physical pixels
 $script:target = $null
 function Keys($k) {
     if ($script:target -and [Fg]::Pid() -ne $script:target.Id) {
@@ -39,11 +44,23 @@ function Keys($k) {
     }
     [System.Windows.Forms.SendKeys]::SendWait($k)
 }
+# Screenshots cover only Warden's windows (main window + whatever Warden window is in front), never the rest of the desktop.
 function Shot($name) {
-    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $rects = @()
+    if ($script:target) {
+        $script:target.Refresh()
+        if ($script:target.MainWindowHandle -ne [IntPtr]::Zero) { $rects += ,([Fg]::Rect($script:target.MainWindowHandle)) }
+        if ([Fg]::Pid() -eq $script:target.Id) { $rects += ,([Fg]::Rect([Fg]::GetForegroundWindow())) }
+    }
+    if ($rects.Count -eq 0) { return }
+    $l = ($rects | ForEach-Object { $_[0] } | Measure-Object -Minimum).Minimum
+    $t = ($rects | ForEach-Object { $_[1] } | Measure-Object -Minimum).Minimum
+    $r = ($rects | ForEach-Object { $_[2] } | Measure-Object -Maximum).Maximum
+    $b = ($rects | ForEach-Object { $_[3] } | Measure-Object -Maximum).Maximum
+    $w = [Math]::Max(1, $r - $l); $h = [Math]::Max(1, $b - $t)
+    $bmp = New-Object System.Drawing.Bitmap $w, $h
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    $g.CopyFromScreen($l, $t, 0, 0, (New-Object System.Drawing.Size $w, $h))
     $bmp.Save((Join-Path $dir "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose(); $bmp.Dispose()
 }

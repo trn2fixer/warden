@@ -1,10 +1,11 @@
 using System.Windows;
+using Warden.App.Controls;
 using Warden.App.Services;
 
 namespace Warden.App;
 
 /// <summary>Asks for a passphrase. With <c>confirm</c> it also enforces a repeat and the minimum length.</summary>
-public partial class PassphraseDialog : Window
+public partial class PassphraseDialog : ChromeWindow
 {
     private readonly bool _confirm;
     public byte[]? Result { get; private set; }
@@ -13,6 +14,7 @@ public partial class PassphraseDialog : Window
     {
         InitializeComponent();
         Title = title;
+        Chrome.Title = title;
         PromptText.Text = prompt;
         _confirm = confirm;
         RepeatLabel.Visibility = Box2.Visibility = confirm ? Visibility.Visible : Visibility.Collapsed;
