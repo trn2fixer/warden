@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Warden.Core;
 using Warden.Core.Sync;
 
@@ -15,6 +16,8 @@ public sealed class VaultSession
     public VaultData Data { get; private set; } = new();
     public bool IsUnlocked => _key is not null;
     public bool IsSyncConnected => Data.Sync is { AccountKey.Length: > 0 } && !string.IsNullOrWhiteSpace(Data.Sync.ServerUrl);
+    /// <summary>Set when the last unlock converted a passphrase-only (format 1) vault to key slots.</summary>
+    public bool JustMigrated { get; private set; }
 
     /// <summary>Raised from whichever thread finished the sync; marshal to the UI yourself.</summary>
     public event Action<string>? SyncStatusChanged;
@@ -23,17 +26,65 @@ public sealed class VaultSession
 
     public static bool VaultExists(string path) => VaultFile.Exists(path);
 
-    public void Create(byte[] passphraseUtf8)
+    /// <summary>Header (unlock methods) of the vault on disk; null for a legacy passphrase-only vault.</summary>
+    public VaultHeader? PeekHeader() => VaultFile.ReadHeader(Path);
+
+    /// <summary>The unlock methods of the open vault.</summary>
+    public VaultHeader Header => _key?.Header ?? throw new InvalidOperationException("Vault is locked.");
+
+    // ---------- create / unlock ----------
+
+    public void Create(byte[] vmk, VaultHeader header)
     {
         var data = new VaultData();
-        var key = VaultFile.Create(Path, passphraseUtf8, data);
+        var key = VaultFile.Create(Path, vmk, header, data);
         lock (_gate) { _key = key; Data = data; }
     }
 
-    public void Unlock(byte[] passphraseUtf8)
+    public void UnlockWithVmk(byte[] vmk)
     {
-        var (key, data) = VaultFile.Open(Path, passphraseUtf8);
-        lock (_gate) { _key = key; Data = data; }
+        var (key, data) = VaultFile.Open(Path, vmk);
+        lock (_gate) { _key = key; Data = data; JustMigrated = false; }
+    }
+
+    public void UnlockLegacy(byte[] passphraseUtf8)
+    {
+        var (key, data) = VaultFile.OpenLegacyAndMigrate(Path, passphraseUtf8);
+        lock (_gate) { _key = key; Data = data; JustMigrated = true; }
+    }
+
+    // ---------- slots ----------
+
+    /// <summary>Runs <paramref name="make"/> with the master key to build a new slot, adds it and saves.</summary>
+    public KeySlot AddSlot(Func<byte[], KeySlot> make)
+    {
+        lock (_gate)
+        {
+            if (_key is null) throw new InvalidOperationException("Vault is locked.");
+            var slot = make(_key.Vmk);
+            _key.Header.Slots.Add(slot);
+            VaultFile.Save(Path, _key, Data);
+            return slot;
+        }
+    }
+
+    public void RemoveSlot(KeySlot slot)
+    {
+        lock (_gate)
+        {
+            if (_key is null) throw new InvalidOperationException("Vault is locked.");
+            _key.Header.Slots.RemoveAll(s => s.Id == slot.Id);
+            VaultFile.Save(Path, _key, Data);
+        }
+        if (slot.Type == SlotType.Tpm) TpmKeyStore.Delete(slot);
+    }
+
+    /// <summary>At least one method that works on any machine must remain (passphrase or recovery key).</summary>
+    public bool CanRemove(KeySlot slot)
+    {
+        var header = Header;
+        bool portable(KeySlot s) => s.Type is SlotType.Passphrase or SlotType.Recovery;
+        return !portable(slot) || header.Slots.Count(portable) > 1;
     }
 
     public void Save()
@@ -42,15 +93,6 @@ public sealed class VaultSession
         {
             if (_key is null) throw new InvalidOperationException("Vault is locked.");
             VaultFile.Save(Path, _key, Data);
-        }
-    }
-
-    public void ChangePassphrase(byte[] newPassphraseUtf8)
-    {
-        lock (_gate)
-        {
-            if (_key is null) throw new InvalidOperationException("Vault is locked.");
-            _key = VaultFile.ChangePassphrase(Path, _key, newPassphraseUtf8, Data);
         }
     }
 
@@ -77,6 +119,8 @@ public sealed class VaultSession
         }
         GC.Collect();
     }
+
+    // ---------- sync ----------
 
     /// <summary>Pull/merge/push if connected. Saves when the merge changed local entries. Never throws; reports via status.</summary>
     public Task<SyncResult?> TrySyncAsync(CancellationToken ct = default)
@@ -119,10 +163,7 @@ public sealed class VaultSession
             });
             return result;
         }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
+        catch (OperationCanceledException) { return null; }
         catch (SyncException ex)
         {
             SyncStatusChanged?.Invoke("Sync failed: " + ex.Message);
@@ -133,9 +174,8 @@ public sealed class VaultSession
             SyncStatusChanged?.Invoke("Sync failed: " + ex.GetType().Name);
             return null;
         }
-        finally
-        {
-            _inflightSync = null;
-        }
+        finally { _inflightSync = null; }
     }
+
+    public static void Zero(byte[]? b) { if (b is not null) CryptographicOperations.ZeroMemory(b); }
 }

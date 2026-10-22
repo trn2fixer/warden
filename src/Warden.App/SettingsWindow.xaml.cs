@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using Microsoft.Win32;
 using Warden.App.Controls;
 using Warden.App.Services;
@@ -28,7 +29,11 @@ public partial class SettingsWindow : ChromeWindow
         VaultPathText.Text = session.Path;
         VersionText.Text = "Warden " + (typeof(SettingsWindow).Assembly.GetName().Version?.ToString(3) ?? "dev");
         RefreshSyncUi();
+        RefreshSlots();
     }
+
+    /// <summary>Opens Settings and immediately starts the "Add PIN" flow (used after a legacy vault was upgraded).</summary>
+    public void StartAddPin() => Loaded += (_, _) => AddPin_Click(this, new RoutedEventArgs());
 
     private void RefreshSyncUi()
     {
@@ -260,27 +265,145 @@ public partial class SettingsWindow : ChromeWindow
         });
     }
 
-    // ---------- vault ----------
+    // ---------- unlock methods ----------
 
-    private async void ChangePassphrase_Click(object sender, RoutedEventArgs e)
+    private void RefreshSlots()
+    {
+        SlotList.Children.Clear();
+        var header = _session.Header;
+        foreach (var slot in header.Slots.OrderBy(SlotOrder))
+        {
+            var (icon, title, subtitle, usable) = Describe(slot);
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var badge = new Border
+            {
+                Width = 34, Height = 34, CornerRadius = new CornerRadius(9), VerticalAlignment = VerticalAlignment.Center,
+                Background = (System.Windows.Media.Brush)FindResource(usable ? "AccentSoftBrush" : "TrackBrush"),
+                Child = new TextBlock
+                {
+                    Text = icon, Style = (Style)FindResource("Icon"), HorizontalAlignment = HorizontalAlignment.Center,
+                    Foreground = (System.Windows.Media.Brush)FindResource(usable ? "Accent2Brush" : "MutedBrush"),
+                },
+            };
+            Grid.SetColumn(badge, 0);
+            row.Children.Add(badge);
+
+            var text = new StackPanel { Margin = new Thickness(12, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold });
+            text.Children.Add(new TextBlock { Text = subtitle, Style = (Style)FindResource("Muted") });
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+
+            var remove = new Button
+            {
+                Content = "Remove", Padding = new Thickness(10, 4, 10, 4), MinHeight = 30, VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = _session.CanRemove(slot),
+                ToolTip = _session.CanRemove(slot) ? null : "Keep at least one passphrase or recovery key, or you could lock yourself out.",
+                Tag = slot,
+            };
+            remove.Click += RemoveSlot_Click;
+            Grid.SetColumn(remove, 2);
+            row.Children.Add(remove);
+            SlotList.Children.Add(row);
+        }
+
+        bool pinHere = header.OfType(SlotType.Tpm).Any(TpmKeyStore.UsableHere);
+        AddPinButton.Content = pinHere ? "Change PIN" : "Add PIN for this PC";
+        AddPinButton.IsEnabled = TpmKeyStore.IsAvailable;
+        AddPinButton.ToolTip = TpmKeyStore.IsAvailable ? null : "This PC has no usable TPM.";
+        AddPassphraseButton.Content = header.Has(SlotType.Passphrase) ? "Change passphrase" : "Add passphrase";
+    }
+
+    private static int SlotOrder(KeySlot s) => s.Type switch { SlotType.Tpm => 0, SlotType.Fido2 => 1, SlotType.Passphrase => 2, _ => 3 };
+
+    private static (string Icon, string Title, string Subtitle, bool Usable) Describe(KeySlot slot)
+    {
+        var created = DateTimeOffset.FromUnixTimeMilliseconds(slot.CreatedAt).ToLocalTime().ToString("d");
+        return slot.Type switch
+        {
+            SlotType.Tpm when TpmKeyStore.UsableHere(slot) => ("\uE72E", "PIN on this PC", $"Checked by the TPM on {slot.Label} · added {created}", true),
+            SlotType.Tpm => ("\uE72E", $"PIN on {slot.Label}", $"Only works on that PC · added {created}", false),
+            SlotType.Passphrase => ("\uE8AC", "Passphrase", $"Argon2id, 256 MiB · added {created}", true),
+            SlotType.Recovery => ("\uE8D7", "Recovery key", $"35 characters on paper · added {created}", true),
+            SlotType.Fido2 => ("\uE8D8", "Security key", slot.Label ?? $"added {created}", true),
+            _ => ("\uE897", slot.Type, created, false),
+        };
+    }
+
+    private async void AddPin_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var current = PassphraseDialog.Ask(this, "Current passphrase", "Enter your current passphrase.");
-        if (current is null) return;
-        var next = PassphraseDialog.Ask(this, "New passphrase", "Choose the new passphrase.", confirm: true);
-        if (next is null) { System.Security.Cryptography.CryptographicOperations.ZeroMemory(current); return; }
-
+        var pin = PassphraseDialog.AskPin(this, "PIN for this PC", "Choose a PIN (6 or more digits). This PC's security chip checks it and locks out after repeated wrong guesses.");
+        if (pin is null) return;
+        var old = _session.Header.OfType(SlotType.Tpm).Where(TpmKeyStore.UsableHere).ToList();
         await RunBusy(async () =>
         {
-            await Task.Run(() =>
-            {
-                // Prove the current passphrase before re-keying.
-                var (probeKey, _) = VaultFile.Open(_session.Path, current);
-                probeKey.Dispose();
-                _session.ChangePassphrase(next);
-            });
-            ShowInfo("Passphrase changed.");
+            await Task.Run(() => _session.AddSlot(vmk => TpmKeyStore.CreateSlot(vmk, pin)));
+            foreach (var s in old) _session.RemoveSlot(s);
+            ShowInfo(old.Count > 0 ? "PIN changed." : "PIN added. You can now unlock with it on this PC.");
         });
+        VaultSession.Zero(pin);
+        RefreshSlots();
+    }
+
+    private async void AddPassphrase_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var pw = PassphraseDialog.Ask(this, "Passphrase", "Choose a passphrase. It works on any PC.", confirm: true);
+        if (pw is null) return;
+        var old = _session.Header.OfType(SlotType.Passphrase).ToList();
+        await RunBusy(async () =>
+        {
+            await Task.Run(() => _session.AddSlot(vmk => KeySlots.NewPassphrase(vmk, pw)));
+            foreach (var s in old) _session.RemoveSlot(s);
+            ShowInfo(old.Count > 0 ? "Passphrase changed." : "Passphrase added.");
+        });
+        VaultSession.Zero(pw);
+        RefreshSlots();
+    }
+
+    private async void NewRecovery_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var answer = Ui.Ask(this, "This replaces your current recovery key. The old one stops working the moment you continue.\n\nCreate a new recovery key?",
+            "New recovery key", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+        var old = _session.Header.OfType(SlotType.Recovery).ToList();
+        byte[]? key = null;
+        await RunBusy(async () =>
+        {
+            await Task.Run(() => _session.AddSlot(vmk =>
+            {
+                var (slot, raw) = KeySlots.NewRecovery(vmk);
+                key = raw;
+                return slot;
+            }));
+            foreach (var s in old) _session.RemoveSlot(s);
+        });
+        if (key is not null)
+        {
+            AccountKeyDialog.ShowRecovery(this, HumanKey.Format(key));
+            VaultSession.Zero(key);
+            ShowInfo("Recovery key replaced.");
+        }
+        RefreshSlots();
+    }
+
+    private void RemoveSlot_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: KeySlot slot }) return;
+        var (_, title, _, _) = Describe(slot);
+        var answer = Ui.Ask(this, $"Remove \"{title}\" as a way to unlock this vault?", "Remove unlock method",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+        if (!_session.CanRemove(slot)) { ShowError("Keep at least one passphrase or recovery key."); return; }
+        _session.RemoveSlot(slot);
+        ShowInfo($"{title} removed.");
+        RefreshSlots();
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
@@ -301,7 +424,7 @@ public partial class SettingsWindow : ChromeWindow
         try { await work(); }
         catch (SyncException ex) { onError?.Invoke(); ShowError(ex.Message); }
         catch (VaultDecryptException ex) { onError?.Invoke(); ShowError(ex.Message); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { onError?.Invoke(); ShowError(ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.Cryptography.CryptographicException) { onError?.Invoke(); ShowError(ex.Message); }
         finally
         {
             _busy = false;

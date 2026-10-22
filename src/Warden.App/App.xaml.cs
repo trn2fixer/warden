@@ -47,6 +47,14 @@ public partial class App : Application
             Shutdown();
         };
         _main.Show();
+
+        if (Session.JustMigrated && TpmKeyStore.IsAvailable)
+        {
+            var answer = Ui.Ask(_main,
+                "Your vault was upgraded to the new format. It still opens with your passphrase.\n\nSet up a PIN for this PC now? The PIN is checked by this PC's security chip and is the quickest way to unlock.",
+                "Add a PIN?", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes);
+            if (answer == MessageBoxResult.Yes) _main.OpenSettings(startAddPin: true);
+        }
     }
 
     /// <summary>

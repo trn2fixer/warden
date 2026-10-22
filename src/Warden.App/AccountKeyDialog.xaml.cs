@@ -24,6 +24,7 @@ public partial class AccountKeyDialog : ChromeWindow
             BodyText.Text = "This is the whole account: no email, no password. Anyone with this key can read and change your codes; without it nobody can, including the server. Store it offline. You can see it again later in Settings on an unlocked device.";
             KeyText.Text = keyToShow;
             EnterPanel.Visibility = Visibility.Collapsed;
+            Loaded += (_, _) => AckBox.Focus();
         }
         else
         {
@@ -37,6 +38,18 @@ public partial class AccountKeyDialog : ChromeWindow
 
     public static bool Show(Window owner, string key)
         => new AccountKeyDialog(owner, key).ShowDialog() == true;
+
+    /// <summary>Shows a vault recovery key right after creation. Cannot be dismissed without acknowledging.</summary>
+    public static void ShowRecovery(Window owner, string key)
+    {
+        var dlg = new AccountKeyDialog(owner, key);
+        dlg.Title = dlg.Chrome.Title = "Your recovery key";
+        dlg.KeyLabel.Text = "RECOVERY KEY";
+        dlg.BodyText.Text = "Write this down and keep it away from this PC. It opens your vault if the PC dies, Windows is reinstalled, or you forget your PIN. Anyone who has it can read your codes. It is shown once; you can create a new one later in Settings.";
+        dlg.CancelButton.Visibility = Visibility.Collapsed;
+        dlg.Closing += (_, e) => { if (dlg.DialogResult != true) e.Cancel = true; };
+        dlg.ShowDialog();
+    }
 
     public static AccountKey? Enter(Window owner)
     {

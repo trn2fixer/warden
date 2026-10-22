@@ -85,15 +85,26 @@ function Totp($secretB32, $unix) {
     return ($bin % 1000000).ToString().PadLeft(6, '0')
 }
 
-# ---------- 1. First run: create a vault ----------
+# ---------- 1. First run: create a vault (PIN bound to this PC's TPM, recommended default) ----------
 $p = Start-Process -FilePath $exe -ArgumentList "--vault `"$vault`"" -PassThru
 $script:target = $p
 Start-Sleep -Seconds 3
 Shot "01-create"
 Keys $pass; Keys "{TAB}"; Keys $pass; Keys "{ENTER}"
-Start-Sleep -Seconds 5
+Start-Sleep -Seconds 9                       # TPM key generation takes a few seconds
+Shot "01b-recovery-key"
+Keys " "; Start-Sleep -Milliseconds 300      # acknowledge checkbox (focused on open)
+Keys "{ENTER}"; Start-Sleep -Seconds 2
 Check (Test-Path $vault) "vault file created at $vault"
 Check (-not $p.HasExited) "app still running after create"
+# The header is plaintext JSON: confirm a tpm slot and a recovery slot exist.
+$bytes = [IO.File]::ReadAllBytes($vault)
+$hlen = [BitConverter]::ToUInt32($bytes, 5)
+$headerJson = [Text.Encoding]::UTF8.GetString($bytes, 9, $hlen)
+$header = $headerJson | ConvertFrom-Json
+$slotTypes = ($header.Slots | ForEach-Object { $_.Type }) -join ","
+Check ($slotTypes -match "tpm" -and $slotTypes -match "recovery") "vault has tpm + recovery slots ($slotTypes)"
+$script:tpmKeyNames = @($header.Slots | Where-Object { $_.Type -eq "tpm" } | ForEach-Object { $_.KeyName })
 Shot "02-empty"
 
 # ---------- 2. Add manually ----------
@@ -159,13 +170,13 @@ Keys "y"; Start-Sleep -Seconds 1
 Keys "^f"; Keys "{ESC}"; Start-Sleep -Milliseconds 400
 Shot "12-deleted"
 
-# ---------- 9. Lock, wrong passphrase, right passphrase ----------
+# ---------- 9. Lock, wrong PIN, right PIN ----------
 Keys "^l"; Start-Sleep -Seconds 1
 Shot "13-locked"
-Keys "definitely-wrong-passphrase"; Keys "{ENTER}"; Start-Sleep -Seconds 4
-Shot "14-wrong-passphrase"
-Check (-not $p.HasExited) "app survives wrong passphrase"
-Keys $pass; Keys "{ENTER}"; Start-Sleep -Seconds 5
+Keys "definitely-wrong-pin"; Keys "{ENTER}"; Start-Sleep -Seconds 3
+Shot "14-wrong-pin"
+Check (-not $p.HasExited) "app survives wrong PIN"
+Keys $pass; Keys "{ENTER}"; Start-Sleep -Seconds 4
 Shot "15-unlocked-again"
 Check (-not $p.HasExited) "app running after relock/unlock"
 
@@ -186,10 +197,22 @@ Check (Test-Path "$vault.bak") "previous vault version kept as .bak"
 $p2 = Start-Process -FilePath $exe -ArgumentList "--vault `"$vault`"" -PassThru
 $script:target = $p2
 Start-Sleep -Seconds 3
-Keys $pass; Keys "{ENTER}"; Start-Sleep -Seconds 5
+Keys $pass; Keys "{ENTER}"; Start-Sleep -Seconds 4
 Shot "17-reopened"
 Check (-not $p2.HasExited) "reopened and unlocked"
 Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+
+# ---------- cleanup: remove the TPM keys this run created (never touch others) ----------
+Add-Type -AssemblyName System.Security
+$pcp = New-Object System.Security.Cryptography.CngProvider("Microsoft Platform Crypto Provider")
+foreach ($name in $script:tpmKeyNames) {
+    try {
+        if ([System.Security.Cryptography.CngKey]::Exists($name, $pcp, [System.Security.Cryptography.CngKeyOpenOptions]::Silent)) {
+            [System.Security.Cryptography.CngKey]::Open($name, $pcp, [System.Security.Cryptography.CngKeyOpenOptions]::Silent).Delete()
+            Write-Output "cleaned TPM key $name"
+        }
+    } catch { Write-Output "could not clean TPM key $name : $($_.Exception.Message)" }
+}
 
 Write-Output ""
 Write-Output "Failures: $script:fails   (screenshots: $dir)"

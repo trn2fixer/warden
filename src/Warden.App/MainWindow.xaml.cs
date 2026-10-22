@@ -279,9 +279,12 @@ public partial class MainWindow : ChromeWindow
     private void Lock_Click(object sender, RoutedEventArgs e) => Lock();
     private void Sync_Click(object sender, RoutedEventArgs e) => RequestSync(immediate: true);
 
-    private void Settings_Click(object sender, RoutedEventArgs e)
+    private void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings(startAddPin: false);
+
+    public void OpenSettings(bool startAddPin)
     {
         var dlg = new SettingsWindow(this, _session);
+        if (startAddPin) dlg.StartAddPin();
         dlg.ShowDialog();
         ReloadRows();
         UpdateSyncUi();

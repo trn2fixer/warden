@@ -12,7 +12,7 @@
                 <!-- Show mode -->
                 <Border x:Name="ShowPanel" Background="{StaticResource BgBrush}" CornerRadius="10" Padding="16,14" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                     <StackPanel>
-                        <TextBlock Text="ACCOUNT KEY" Style="{StaticResource Label}" Margin="0,0,0,8" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="KeyLabel" Text="ACCOUNT KEY" Style="{StaticResource Label}" Margin="0,0,0,8" HorizontalAlignment="Center"/>
                         <TextBlock x:Name="KeyText" FontFamily="Cascadia Mono, Consolas" FontSize="17" TextAlignment="Center" Foreground="{StaticResource Accent2Brush}"/>
                         <Button Margin="0,12,0,0" Click="Copy_Click" HorizontalAlignment="Center" Padding="14,6">
                             <StackPanel Orientation="Horizontal">
@@ -32,7 +32,7 @@
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
-                    <Button Content="Cancel" IsCancel="True" MinWidth="84" Margin="0,0,8,0"/>
+                    <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" MinWidth="84" Margin="0,0,8,0"/>
                     <Button x:Name="OkButton" Content="Continue" Style="{StaticResource Primary}" IsDefault="True" MinWidth="110" Click="Ok_Click" IsEnabled="False"/>
                 </StackPanel>
             </StackPanel>

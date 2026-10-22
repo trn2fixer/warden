@@ -28,7 +28,10 @@ function Shot($name) {
     $g.CopyFromScreen($l, $t, 0, 0, (New-Object System.Drawing.Size ($r - $l), ($b - $t)))
     $bmp.Save((Join-Path $dir "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()
 }
-Keys "full-walkthrough-passphrase"; Keys "{ENTER}"; Start-Sleep -Seconds 5
+Keys "full-walkthrough-passphrase"; Keys "{ENTER}"; Start-Sleep -Seconds 4
+Keys "^,"; Start-Sleep -Seconds 1
+Shot "settings-top"
+Keys "{ESC}"; Start-Sleep -Milliseconds 300
 Keys "^n"; Start-Sleep -Milliseconds 800
 Keys "{TAB}{TAB}{TAB}{TAB}{TAB} "   # tab to the Advanced toggle and press space
 Start-Sleep -Milliseconds 600

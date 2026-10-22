@@ -1,7 +1,7 @@
 // Dev helper: creates a vault with sample entries for UI testing.
 // Usage: dotnet run --project tools/SeedVault -- <path.wrdn> <passphrase> [syncServerUrl]
-// With a server URL, it also generates an account key, uploads the entries as version 1,
-// and stores the sync settings in the vault, so the app syncs on unlock.
+// The vault gets a passphrase slot and a recovery slot (recovery key printed). With a server URL, it also
+// generates a sync account key, uploads the entries as version 1, and stores the sync settings in the vault.
 using System.Text;
 using Warden.Core;
 using Warden.Core.Sync;
@@ -24,6 +24,11 @@ if (args.Length >= 3)
     Console.WriteLine($"Remote vault created at {args[2]} (version {result.RemoteVersion}); account key {key.Format()}");
 }
 
-using var vaultKey = VaultFile.Create(path, Encoding.UTF8.GetBytes(args[1]), data);
-Console.WriteLine($"Seeded {data.Entries.Count} entries into {path}");
+var vmk = KeySlots.NewVmk();
+var header = new VaultHeader();
+header.Slots.Add(KeySlots.NewPassphrase(vmk, Encoding.UTF8.GetBytes(args[1])));
+var (recoverySlot, recoveryKey) = KeySlots.NewRecovery(vmk);
+header.Slots.Add(recoverySlot);
+using var vaultKey = VaultFile.Create(path, vmk, header, data);
+Console.WriteLine($"Seeded {data.Entries.Count} entries into {path}; recovery key {HumanKey.Format(recoveryKey)}");
 return 0;

@@ -2,39 +2,53 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:Warden.App.Controls"
-        Title="Warden" Width="440" SizeToContent="Height" ResizeMode="NoResize"
+        Title="Warden" Width="460" SizeToContent="Height" ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen" ShowInTaskbar="True">
     <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
         <DockPanel>
             <controls:TitleBar DockPanel.Dock="Top" Title="Warden"/>
-            <StackPanel Margin="32,26,32,28">
+            <StackPanel Margin="32,24,32,26">
                 <!-- Hero -->
                 <Border Width="64" Height="64" CornerRadius="20" Background="{StaticResource AccentSoftBrush}" HorizontalAlignment="Center">
                     <Path Data="{StaticResource ShieldGeometry}" Fill="{StaticResource AccentGradient}" Width="26" Height="30" Stretch="Uniform"/>
                 </Border>
-                <TextBlock x:Name="HeadingText" Text="Unlock Warden" Style="{StaticResource H1}" HorizontalAlignment="Center" Margin="0,16,0,4"/>
-                <TextBlock x:Name="SubtitleText" Style="{StaticResource Muted}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,18"/>
+                <TextBlock x:Name="HeadingText" Text="Unlock Warden" Style="{StaticResource H1}" HorizontalAlignment="Center" Margin="0,14,0,4"/>
+                <TextBlock x:Name="SubtitleText" Style="{StaticResource Muted}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,16"/>
 
-                <!-- Unlock existing vault -->
+                <!-- Method chooser (pills), shown when more than one method is available -->
+                <StackPanel x:Name="MethodPills" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,14">
+                    <RadioButton x:Name="PinPill" Style="{StaticResource Pill}" Content="PIN · this PC" Checked="Method_Changed"/>
+                    <RadioButton x:Name="PassphrasePill" Style="{StaticResource Pill}" Content="Passphrase" Checked="Method_Changed"/>
+                    <RadioButton x:Name="RecoveryPill" Style="{StaticResource Pill}" Content="Recovery key" Checked="Method_Changed"/>
+                    <RadioButton x:Name="KeyPill" Style="{StaticResource Pill}" Content="Security key" Checked="Method_Changed" IsEnabled="False"
+                                 ToolTip="FIDO2 security keys are coming once the flow can be tested on real hardware."/>
+                </StackPanel>
+
+                <!-- ===== Unlock ===== -->
                 <StackPanel x:Name="UnlockPanel">
-                    <PasswordBox x:Name="UnlockPassword"/>
+                    <PasswordBox x:Name="SecretBox" KeyDown="SecretBox_KeyDown"/>
+                    <TextBox x:Name="RecoveryBox" FontFamily="Cascadia Mono, Consolas" CharacterCasing="Upper" Visibility="Collapsed"
+                             ToolTip="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" KeyDown="SecretBox_KeyDown"/>
+                    <TextBlock x:Name="MethodHint" Style="{StaticResource Muted}" Margin="0,8,0,0" TextAlignment="Center"/>
                     <Button x:Name="UnlockButton" Content="Unlock" Style="{StaticResource Primary}" Margin="0,12,0,0" IsDefault="True" Click="Unlock_Click" MinHeight="38"/>
                 </StackPanel>
 
-                <!-- Create new vault -->
+                <!-- ===== Create ===== -->
                 <StackPanel x:Name="CreatePanel" Visibility="Collapsed">
+                    <StackPanel x:Name="CreatePills" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,14">
+                        <RadioButton x:Name="CreatePinPill" Style="{StaticResource Pill}" Content="PIN · this PC (recommended)" IsChecked="True" Checked="CreateMethod_Changed"/>
+                        <RadioButton x:Name="CreatePassphrasePill" Style="{StaticResource Pill}" Content="Passphrase" Checked="CreateMethod_Changed"/>
+                    </StackPanel>
                     <Border Style="{StaticResource Card}" Padding="14,12" Margin="0,0,0,14" Background="{StaticResource HeaderBrush}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Icon}" Text="&#xE72E;" Foreground="{StaticResource Accent2Brush}" Margin="0,2,10,0" VerticalAlignment="Top"/>
-                            <TextBlock Style="{StaticResource Muted}" MaxWidth="320">
-                                Your codes are encrypted with this passphrase (Argon2id + XChaCha20-Poly1305). There is no reset: lose it and the vault is gone.
-                            </TextBlock>
+                            <TextBlock x:Name="CreateExplain" Style="{StaticResource Muted}" MaxWidth="330"/>
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="PASSPHRASE" Style="{StaticResource Label}" Margin="0,0,0,5"/>
-                    <PasswordBox x:Name="NewPassword" PasswordChanged="NewPassword_Changed"/>
+                    <TextBlock x:Name="CreateLabel1" Text="PIN" Style="{StaticResource Label}" Margin="0,0,0,5"/>
+                    <PasswordBox x:Name="NewSecret" PasswordChanged="NewSecret_Changed"/>
                     <TextBlock Text="REPEAT IT" Style="{StaticResource Label}"/>
-                    <PasswordBox x:Name="NewPassword2" PasswordChanged="NewPassword_Changed"/>
+                    <PasswordBox x:Name="NewSecret2" PasswordChanged="NewSecret_Changed"/>
                     <TextBlock x:Name="StrengthText" Style="{StaticResource Muted}" Margin="0,8,0,0"/>
                     <Button x:Name="CreateButton" Content="Create vault" Style="{StaticResource Primary}" Margin="0,14,0,0" IsDefault="True" Click="Create_Click" IsEnabled="False" MinHeight="38"/>
                     <Button Content="Restore from an encrypted backup…" Margin="0,8,0,0" Click="Restore_Click"/>
@@ -45,7 +59,7 @@
                 </Border>
                 <StackPanel x:Name="BusyPanel" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0" Visibility="Collapsed">
                     <ProgressBar IsIndeterminate="True" Width="120" Height="3" VerticalAlignment="Center"/>
-                    <TextBlock Text="Deriving key… slow on purpose" Style="{StaticResource Muted}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="BusyText" Text="Working…" Style="{StaticResource Muted}" Margin="10,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
                 <TextBlock x:Name="VaultPathText" Style="{StaticResource Muted}" FontSize="10" Margin="0,16,0,0" HorizontalAlignment="Center" TextAlignment="Center" Opacity="0.7"/>
             </StackPanel>

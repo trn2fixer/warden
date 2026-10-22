@@ -116,6 +116,79 @@ public static class VaultCrypto
 
     private sealed record HeaderDto(string kdf, long ops, int mem, string salt);
 
+    // ---- Format 2: random master key + key slots in the header ----
+    //   "WRDN" | 0x02 | headerLen(u32 LE) | VaultHeader JSON | nonce(24) | XChaCha20-Poly1305(body, key = VMK, AD = prefix)
+
+    private const byte FormatVersion2 = 2;
+
+    public static int FormatVersionOf(byte[] file)
+    {
+        if (file.Length < Magic.Length + 1 || !file.AsSpan(0, Magic.Length).SequenceEqual(Magic))
+            throw new VaultDecryptException("Not a Warden vault file.");
+        return file[Magic.Length];
+    }
+
+    public static byte[] SealV2(byte[] plaintext, byte[] vmk, VaultHeader header)
+    {
+        if (vmk.Length != KeyBytes) throw new ArgumentException("Master key must be 32 bytes.", nameof(vmk));
+        var headerBytes = JsonSerializer.SerializeToUtf8Bytes(header, VaultData.JsonOptions);
+        var prefix = new byte[Magic.Length + 1 + 4 + headerBytes.Length];
+        Magic.CopyTo(prefix, 0);
+        prefix[Magic.Length] = FormatVersion2;
+        BinaryPrimitives.WriteUInt32LittleEndian(prefix.AsSpan(Magic.Length + 1), (uint)headerBytes.Length);
+        headerBytes.CopyTo(prefix, Magic.Length + 5);
+
+        var nonce = SecretAeadXChaCha20Poly1305.GenerateNonce();
+        var ciphertext = SecretAeadXChaCha20Poly1305.Encrypt(plaintext, nonce, vmk, prefix);
+        var output = new byte[prefix.Length + nonce.Length + ciphertext.Length];
+        prefix.CopyTo(output, 0);
+        nonce.CopyTo(output, prefix.Length);
+        ciphertext.CopyTo(output, prefix.Length + nonce.Length);
+        return output;
+    }
+
+    public static VaultHeader ReadHeaderV2(byte[] file)
+    {
+        var (header, _) = ParsePrefixV2(file);
+        return header;
+    }
+
+    public static byte[] OpenV2(byte[] file, byte[] vmk)
+    {
+        var (_, prefixLen) = ParsePrefixV2(file);
+        const int nonceLen = 24;
+        if (file.Length < prefixLen + nonceLen + 16) throw new VaultDecryptException("Vault file is truncated.");
+        try
+        {
+            return SecretAeadXChaCha20Poly1305.Decrypt(file[(prefixLen + nonceLen)..], file[prefixLen..(prefixLen + nonceLen)], vmk, file[..prefixLen]);
+        }
+        catch (CryptographicException)
+        {
+            throw new VaultDecryptException("The vault body could not be decrypted: wrong master key or the file has been altered.");
+        }
+    }
+
+    private static (VaultHeader Header, int PrefixLength) ParsePrefixV2(byte[] file)
+    {
+        if (FormatVersionOf(file) != FormatVersion2) throw new VaultDecryptException("Not a format-2 vault.");
+        if (file.Length < Magic.Length + 5) throw new VaultDecryptException("Vault file is truncated.");
+        long headerLen = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(Magic.Length + 1));
+        if (headerLen > 4 * 1024 * 1024) throw new VaultDecryptException("Vault header is implausibly large.");
+        int prefixLen = Magic.Length + 5 + (int)headerLen;
+        if (file.Length < prefixLen) throw new VaultDecryptException("Vault file is truncated.");
+        try
+        {
+            var header = JsonSerializer.Deserialize<VaultHeader>(file.AsSpan(Magic.Length + 5, (int)headerLen), VaultData.JsonOptions)
+                         ?? throw new VaultDecryptException("Empty vault header.");
+            if (header.Slots.Count == 0) throw new VaultDecryptException("Vault has no unlock methods.");
+            return (header, prefixLen);
+        }
+        catch (JsonException)
+        {
+            throw new VaultDecryptException("Corrupt vault header.");
+        }
+    }
+
     // ---- Shared helpers used by the sync layer ----
 
     /// <summary>Authenticated encryption with a random 24-byte nonce prepended. AD is bound but not stored.</summary>

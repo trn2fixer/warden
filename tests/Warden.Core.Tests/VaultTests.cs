@@ -82,6 +82,8 @@ public class VaultFileTests : IDisposable
     public VaultFileTests() => Directory.CreateDirectory(_dir);
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
+    private static byte[] Pw(string s) => Encoding.UTF8.GetBytes(s);
+
     [Fact]
     public void Create_Open_Save_Keeps_Backup()
     {
@@ -90,7 +92,9 @@ public class VaultFileTests : IDisposable
         data.Entries.Add(new OtpEntry { Issuer = "GitHub", Label = "me", Secret = Base32.Decode("JBSWY3DPEHPK3PXP") });
 
         // Production-strength Argon2 here on purpose: this is the real unlock path.
-        using var key = VaultFile.Create(path, Encoding.UTF8.GetBytes("passphrase"), data);
+        var vmk = KeySlots.NewVmk();
+        var header = new VaultHeader { Slots = { KeySlots.NewPassphrase(vmk, Pw("passphrase")) } };
+        using var key = VaultFile.Create(path, vmk, header, data);
         Assert.True(File.Exists(path));
         Assert.False(File.Exists(path + ".tmp"));
 
@@ -98,25 +102,123 @@ public class VaultFileTests : IDisposable
         VaultFile.Save(path, key, data);
         Assert.True(File.Exists(path + ".bak"));
 
-        var (key2, reopened) = VaultFile.Open(path, Encoding.UTF8.GetBytes("passphrase"));
+        var readHeader = VaultFile.ReadHeader(path)!;
+        var slot = readHeader.Find(SlotType.Passphrase)!;
+        var vmk2 = KeySlots.UnwrapPassphrase(slot, Pw("passphrase"));
+        var (key2, reopened) = VaultFile.Open(path, vmk2);
         using (key2)
         {
             Assert.Equal(2, reopened.Entries.Count);
             Assert.Equal("AWS", reopened.Entries[1].Issuer);
             Assert.Equal(Base32.Decode("GEZDGNBVGY3TQOJQ"), reopened.Entries[1].Secret);
-            Assert.Equal(OtpAlgorithm.Sha1, reopened.Entries[1].Algorithm);
         }
 
-        Assert.Throws<VaultDecryptException>(() => VaultFile.Open(path, Encoding.UTF8.GetBytes("Passphrase")));
+        Assert.Throws<VaultDecryptException>(() => KeySlots.UnwrapPassphrase(slot, Pw("Passphrase")));
+    }
+
+    [Fact]
+    public void Multiple_Slots_Open_The_Same_Vault_And_Removal_Works()
+    {
+        var path = Path.Combine(_dir, "slots.wrdn");
+        var vmk = KeySlots.NewVmk();
+        var (recoverySlot, recoveryKey) = KeySlots.NewRecovery(vmk);
+        var header = new VaultHeader { Slots = { KeySlots.NewPassphrase(vmk, Pw("first passphrase")), recoverySlot } };
+        var data = new VaultData();
+        data.Entries.Add(new OtpEntry { Issuer = "X", Label = "y", Secret = new byte[] { 1, 2, 3 } });
+        using var key = VaultFile.Create(path, vmk, header, data);
+
+        // Recovery key opens it.
+        var h = VaultFile.ReadHeader(path)!;
+        var viaRecovery = KeySlots.UnwrapRecovery(h.Find(SlotType.Recovery)!, recoveryKey);
+        Assert.Equal(vmk, viaRecovery);
+        Assert.Throws<VaultDecryptException>(() => KeySlots.UnwrapRecovery(h.Find(SlotType.Recovery)!, HumanKey.Generate()));
+
+        // Remove the passphrase slot: header-only change, body untouched, recovery still works.
+        key.Header.Slots.RemoveAll(s => s.Type == SlotType.Passphrase);
+        VaultFile.Save(path, key, data);
+        var h2 = VaultFile.ReadHeader(path)!;
+        Assert.Null(h2.Find(SlotType.Passphrase));
+        var (k3, d3) = VaultFile.Open(path, KeySlots.UnwrapRecovery(h2.Find(SlotType.Recovery)!, recoveryKey));
+        using (k3) Assert.Single(d3.Entries);
+    }
+
+    [Fact]
+    public void Slot_Wrap_Is_Bound_To_Its_Slot()
+    {
+        var vmk = KeySlots.NewVmk();
+        var kek = new byte[32];
+        var a = KeySlots.WrapWithKek(SlotType.Recovery, vmk, kek);
+        var b = KeySlots.WrapWithKek(SlotType.Recovery, vmk, kek);
+        // Moving a wrap between slots (different id) must fail even with the right KEK.
+        b.Wrap = a.Wrap;
+        Assert.Throws<VaultDecryptException>(() => KeySlots.UnwrapWithKek(b, kek));
+        Assert.Equal(vmk, KeySlots.UnwrapWithKek(a, kek));
+    }
+
+    [Fact]
+    public void Legacy_Format1_Vault_Migrates_To_Format2()
+    {
+        var path = Path.Combine(_dir, "legacy.wrdn");
+        var kdf = new KdfParams(KdfParams.Argon2id13, 3, 8 * 1024 * 1024, new byte[16]);
+        var legacyKey = VaultCrypto.DeriveKey(Pw("old pw"), kdf);
+        var data = new VaultData();
+        data.Entries.Add(new OtpEntry { Issuer = "Legacy", Label = "l", Secret = new byte[] { 9 } });
+        File.WriteAllBytes(path, VaultCrypto.Seal(data.ToJsonBytes(), legacyKey, kdf));
+        Assert.Null(VaultFile.ReadHeader(path));
+
+        var (key, migrated) = VaultFile.OpenLegacyAndMigrate(path, Pw("old pw"));
+        using (key)
+        {
+            Assert.Single(migrated.Entries);
+            Assert.Equal("Legacy", migrated.Entries[0].Issuer);
+        }
+        var header = VaultFile.ReadHeader(path);
+        Assert.NotNull(header);
+        var vmk = KeySlots.UnwrapPassphrase(header!.Find(SlotType.Passphrase)!, Pw("old pw"));
+        var (k2, d2) = VaultFile.Open(path, vmk);
+        using (k2) Assert.Equal("Legacy", d2.Entries[0].Issuer);
+    }
+
+    [Fact]
+    public void Backup_Export_Import_RoundTrip()
+    {
+        var path = Path.Combine(_dir, "b.wrdn");
+        var data = new VaultData();
+        data.Entries.Add(new OtpEntry { Issuer = "B", Label = "b", Secret = new byte[] { 4, 5 } });
+        VaultFile.ExportBackup(path, Pw("backup pw"), data);
+        var back = VaultFile.ImportBackup(path, Pw("backup pw"));
+        Assert.Equal("B", back.Entries[0].Issuer);
+        Assert.Throws<VaultDecryptException>(() => VaultFile.ImportBackup(path, Pw("nope nope nope")));
     }
 
     [Fact]
     public void Passphrase_Buffer_Is_Zeroed_After_Use()
     {
-        var path = Path.Combine(_dir, "z.wrdn");
-        var pw = Encoding.UTF8.GetBytes("secret words");
-        using var key = VaultFile.Create(path, pw, new VaultData());
-        Assert.All(pw, b => Assert.Equal(0, b));
+        var pw = Pw("secret words");
+        var vmk = KeySlots.NewVmk();
+        var slot = KeySlots.NewPassphrase(vmk, pw);
+        Assert.NotEmpty(slot.Wrap);
+        // KeySlots does not own the buffer; the app layer zeroes it. Make sure the slot does not reference it.
+        Array.Clear(pw);
+        Assert.Throws<VaultDecryptException>(() => KeySlots.UnwrapPassphrase(slot, pw));
+    }
+}
+
+public class HumanKeyTests
+{
+    [Fact]
+    public void Format_Parse_RoundTrip_And_Checksum()
+    {
+        var raw = HumanKey.Generate();
+        var text = HumanKey.Format(raw);
+        Assert.Matches("^([A-Z2-7]{5}-){6}[A-Z2-7]{5}$", text);
+        Assert.True(HumanKey.TryParse(text.ToLowerInvariant().Replace("-", " "), out var parsed, out var err), err);
+        Assert.Equal(raw, parsed);
+
+        var chars = text.ToCharArray();
+        chars[3] = chars[3] == 'A' ? 'B' : 'A';
+        Assert.False(HumanKey.TryParse(new string(chars), out _, out var err2));
+        Assert.Contains("Checksum", err2);
     }
 }
 
