@@ -7,8 +7,8 @@
         <TextBlock x:Name="HeadingText" Text="Add account" Style="{StaticResource H1}"/>
 
         <StackPanel x:Name="QuickPanel" Orientation="Horizontal" Margin="0,10,0,4">
-            <Button Content="Scan QR code on screen" Click="Scan_Click" ToolTip="Hides Warden for a moment, screenshots all monitors, and reads any QR code it finds"/>
-            <Button Content="Paste otpauth:// link" Margin="8,0,0,0" Click="PasteUri_Click"/>
+            <Button Content="_Scan QR code on screen" Click="Scan_Click" ToolTip="Moves Warden aside for a moment, screenshots all monitors, and reads any QR code it finds (Alt+S)"/>
+            <Button Content="_Paste otpauth:// link" Margin="8,0,0,0" Click="PasteUri_Click" ToolTip="Alt+P"/>
         </StackPanel>
         <TextBlock x:Name="QuickHint" Style="{StaticResource Muted}" Text="Or type the details below."/>
 

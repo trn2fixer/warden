@@ -49,14 +49,21 @@ public partial class EntryDialog : Window
 
     private void Scan_Click(object sender, RoutedEventArgs e)
     {
-        // Hide our windows so a QR code behind them is visible, capture, then come back.
-        var owner = Owner;
-        var ownerState = owner?.WindowState ?? WindowState.Normal;
-        Hide();
-        if (owner is not null) owner.WindowState = WindowState.Minimized;
+        // Park our windows off every monitor instead of hiding them: Hide() on a modal window ends ShowDialog().
+        var parked = new List<(Window W, double Left, double Top, WindowState State)>();
+        void Park(Window? w)
+        {
+            if (w is null) return;
+            parked.Add((w, w.Left, w.Top, w.WindowState));
+            if (w.WindowState != WindowState.Normal) w.WindowState = WindowState.Normal;
+            w.Left = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth + 2000;
+            w.Top = SystemParameters.VirtualScreenTop;
+        }
+        Park(this);
+        Park(Owner);
         try
         {
-            Thread.Sleep(350); // let the desktop repaint
+            Thread.Sleep(350); // let the desktop composite without us
             var texts = ScreenQrScanner.ScanAllScreens();
             var hits = texts.Select(t => OtpAuthUri.TryParse(t, out var entry, out _) ? entry : null).Where(x => x is not null).ToList();
             if (hits.Count == 0)
@@ -67,7 +74,9 @@ public partial class EntryDialog : Window
                 return;
             }
             Fill(hits[0]!);
-            if (hits.Count > 1) QuickHint.Text = $"Found {hits.Count} codes on screen; using the first. Check the fields.";
+            QuickHint.Text = hits.Count > 1
+                ? $"Found {hits.Count} codes on screen; using the first. Check the fields, then Save."
+                : "Scanned. Check the fields, then Save.";
         }
         catch (Exception ex)
         {
@@ -75,8 +84,13 @@ public partial class EntryDialog : Window
         }
         finally
         {
-            if (owner is not null) owner.WindowState = ownerState;
-            Show();
+            for (int i = parked.Count - 1; i >= 0; i--)
+            {
+                var (w, left, top, state) = parked[i];
+                w.Left = left;
+                w.Top = top;
+                w.WindowState = state;
+            }
             Activate();
         }
     }

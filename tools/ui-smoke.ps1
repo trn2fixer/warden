@@ -33,11 +33,25 @@ Shot "1-unlock"
 [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
 Start-Sleep -Seconds 4          # Argon2id + window
 Shot "2-main"
+# Scan path: put a QR code window on screen first, bring Warden back to the front, open Add, press Alt+S.
+$qr = Start-Process -FilePath (Join-Path $root "tools\QrShow\bin\Debug\net8.0-windows\QrShow.exe") -ArgumentList "otpauth://totp/Scanned%20Service:qr-test?secret=ORSXG5BAON2HE2LOM4&issuer=Scanned%20Service 40" -PassThru
+Start-Sleep -Seconds 2
+Add-Type -AssemblyName Microsoft.VisualBasic
+[Microsoft.VisualBasic.Interaction]::AppActivate($p.Id)
+Start-Sleep -Milliseconds 500
 [System.Windows.Forms.SendKeys]::SendWait("^n")
 Start-Sleep -Seconds 1
 Shot "3-add"
-[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+[System.Windows.Forms.SendKeys]::SendWait("%s")
+Start-Sleep -Seconds 3
+Shot "3b-scanned"
+[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+Start-Sleep -Seconds 1
+Shot "3c-saved"
+Stop-Process -Id $qr.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
+[Microsoft.VisualBasic.Interaction]::AppActivate($p.Id)
+Start-Sleep -Milliseconds 300
 [System.Windows.Forms.SendKeys]::SendWait("^,")
 Start-Sleep -Seconds 1
 Shot "4-settings"
