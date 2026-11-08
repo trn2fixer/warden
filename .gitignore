@@ -5,6 +5,7 @@ obj/
 *.suo
 .vs/
 publish/
+dist/
 TestResults/
 
 # Node / Cloudflare

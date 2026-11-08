@@ -16,11 +16,19 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        AppIdentity.Apply();
 
         // Allow a custom vault path for testing: Warden.exe --vault C:\path\to\file.wrdn
         var path = VaultFile.DefaultPath;
         for (int i = 0; i < e.Args.Length - 1; i++)
             if (e.Args[i] == "--vault") path = e.Args[i + 1];
+
+        // One Warden per vault: a second launch (Start menu, taskbar, desktop) just brings the open one forward.
+        if (!SingleInstance.TryClaim(path, () => Dispatcher.BeginInvoke(BringToFront)))
+        {
+            Shutdown();
+            return;
+        }
 
         Session = new VaultSession(path);
         DispatcherUnhandledException += OnUnhandledException;
@@ -113,6 +121,21 @@ public partial class App : Application
         }
     }
 
+    /// <summary>Restores the main window if minimized and activates whichever of our windows is on top (a dialog, if one is open).</summary>
+    private void BringToFront()
+    {
+        if (_main is not null && _main.WindowState == WindowState.Minimized) _main.WindowState = WindowState.Normal;
+        var target = Windows.OfType<Window>().LastOrDefault(w => w.IsVisible && w.IsActive)
+                     ?? Windows.OfType<Window>().LastOrDefault(w => w.IsVisible);
+        if (target is null) return;
+        if (target.WindowState == WindowState.Minimized) target.WindowState = WindowState.Normal;
+        target.Activate();
+        // Topmost toggle is the reliable way to surface over other apps once foreground rights were granted.
+        target.Topmost = true;
+        target.Topmost = false;
+        target.Focus();
+    }
+
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
         if (e.Reason == SessionSwitchReason.SessionLock && Session.IsUnlocked && Session.Data.Settings.LockOnWindowsLock)
@@ -131,7 +154,8 @@ public partial class App : Application
     {
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         ClipboardService.ClearIfOurs();
-        if (Session.IsUnlocked) Session.Lock();
+        if (Session is not null && Session.IsUnlocked) Session.Lock();
+        SingleInstance.Release();
         base.OnExit(e);
     }
 }

@@ -11,9 +11,14 @@ namespace Warden.App.Controls;
 /// </summary>
 public class ChromeWindow : Window
 {
+    /// <summary>Taskbar / Alt+Tab icon shared by every window.</summary>
+    private static readonly System.Windows.Media.ImageSource AppIcon =
+        System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Assets/warden.ico"));
+
     public ChromeWindow()
     {
         Style = (Style)Application.Current.FindResource(typeof(Window));
+        Icon = AppIcon;
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
             CaptionHeight = 40,
