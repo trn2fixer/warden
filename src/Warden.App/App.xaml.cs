@@ -23,6 +23,10 @@ public partial class App : Application
         for (int i = 0; i < e.Args.Length - 1; i++)
             if (e.Args[i] == "--vault") path = e.Args[i + 1];
 
+        // Warden.exe --allow-capture: let screenshots and screen sharing see the windows for this run
+        // (UI tests, or showing someone the app). Without it the vault's setting decides after unlock.
+        if (e.Args.Contains("--allow-capture")) Controls.ChromeWindow.CaptureAlwaysAllowed = true;
+
         // One Warden per vault: a second launch (Start menu, taskbar, desktop) just brings the open one forward.
         if (!SingleInstance.TryClaim(path, () => Dispatcher.BeginInvoke(BringToFront)))
         {
@@ -40,12 +44,15 @@ public partial class App : Application
     /// <summary>Shows the unlock dialog; on success opens the main window, otherwise exits.</summary>
     private void RunUnlockFlow()
     {
+        // The unlock screen is always kept out of screenshots: no setting can be read before the vault is open.
+        Controls.ChromeWindow.SetBlockCapture(true);
         var unlock = new UnlockWindow(Session);
         if (unlock.ShowDialog() != true)
         {
             Shutdown();
             return;
         }
+        Controls.ChromeWindow.SetBlockCapture(Session.Data.Settings.BlockScreenCapture);
         _main = new MainWindow(Session);
         _main.Closed += (_, _) =>
         {

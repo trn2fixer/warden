@@ -15,6 +15,7 @@
         <KeyBinding Key="S" Modifiers="Control" Command="{x:Static local:MainWindow.SyncCommand}"/>
         <KeyBinding Key="OemComma" Modifiers="Control" Command="{x:Static local:MainWindow.SettingsCommand}"/>
         <KeyBinding Key="P" Modifiers="Control" Command="{x:Static local:MainWindow.ApproveCommand}"/>
+        <KeyBinding Key="I" Modifiers="Control" Command="{x:Static local:MainWindow.ImportCommand}"/>
     </Window.InputBindings>
 
     <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
@@ -80,7 +81,10 @@
                                             <Border.ContextMenu>
                                                 <ContextMenu>
                                                     <MenuItem Header="Copy code" Click="MenuCopy_Click"/>
+                                                    <MenuItem Header="{Binding PinMenuText}" Click="MenuPin_Click"/>
                                                     <MenuItem Header="Edit…" Click="MenuEdit_Click"/>
+                                                    <Separator/>
+                                                    <MenuItem Header="Show QR code (move it to a phone)…" Click="MenuShowQr_Click"/>
                                                     <MenuItem Header="Copy setup link (contains the secret)" Click="MenuCopyUri_Click"/>
                                                     <Separator/>
                                                     <MenuItem Header="Delete" Click="MenuDelete_Click" Foreground="{StaticResource DangerBrush}"/>
@@ -125,15 +129,20 @@
                                                HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="NoWrap"/>
                                 </Border>
 
-                                <!-- Name -->
+                                <!-- Name (with a pin mark for pinned accounts) -->
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,10,0">
-                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE718;" FontSize="11" Foreground="{StaticResource Accent2Brush}"
+                                                   Margin="0,0,6,0" ToolTip="Pinned to the top"
+                                                   Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}"/>
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                    </DockPanel>
                                     <TextBlock Text="{Binding Subtitle}" Style="{StaticResource Muted}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                                 </StackPanel>
 
                                 <!-- Code (+ copied pill) -->
                                 <Grid Grid.Column="2" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Code}" FontFamily="Cascadia Mono, Consolas" FontSize="26" FontWeight="SemiBold" TextWrapping="NoWrap">
+                                    <TextBlock Text="{Binding DisplayCode}" FontFamily="Cascadia Mono, Consolas" FontSize="26" FontWeight="SemiBold" TextWrapping="NoWrap">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
@@ -192,7 +201,7 @@
                     </Border>
                     <TextBlock Text="No accounts yet" Style="{StaticResource H1}" HorizontalAlignment="Center" Margin="0,18,0,6"/>
                     <TextBlock Style="{StaticResource Muted}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,0,0,18">
-                        Scan the QR code a site shows you, paste its otpauth:// link, or type the key.
+                        Scan the QR code a site shows you, paste its otpauth:// link, or type the key. Coming from another authenticator? Bring all your accounts over in one go.
                     </TextBlock>
                     <Button Style="{StaticResource Primary}" HorizontalAlignment="Center" Click="Add_Click" Padding="22,9">
                         <StackPanel Orientation="Horizontal">
@@ -200,11 +209,28 @@
                             <TextBlock Text="Add your first account" Foreground="White" FontWeight="SemiBold"/>
                         </StackPanel>
                     </Button>
+                    <Button x:Name="EmptyImportButton" HorizontalAlignment="Center" Click="Import_Click" Padding="18,8" Margin="0,10,0,0"
+                            ToolTip="Google Authenticator, Aegis, 2FAS, Bitwarden, FreeOTP+, andOTP, Raivo, or a list of otpauth:// links (Ctrl+I)">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8B5;" FontSize="12" Foreground="{StaticResource Accent2Brush}" Margin="0,0,8,0"/>
+                            <TextBlock Text="Import from another app"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
 
                 <!-- No search results -->
                 <TextBlock x:Name="NoResults" Text="Nothing matches that search." Style="{StaticResource Muted}" HorizontalAlignment="Center"
                            VerticalAlignment="Center" Visibility="Collapsed"/>
+
+                <!-- Undo bar: shown for a few seconds after a delete -->
+                <Border x:Name="UndoBar" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="16,0,16,12" Padding="14,7,8,7"
+                        Background="{StaticResource Panel2Brush}" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1" CornerRadius="10"
+                        Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="UndoText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="300"/>
+                        <Button x:Name="UndoButton" Content="Undo" Click="Undo_Click" Margin="14,0,0,0" Padding="12,3" MinHeight="28"/>
+                    </StackPanel>
+                </Border>
             </Grid>
         </DockPanel>
     </Border>

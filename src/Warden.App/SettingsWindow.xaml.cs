@@ -14,6 +14,7 @@ public partial class SettingsWindow : ChromeWindow
 {
     private readonly VaultSession _session;
     private bool _busy;
+    private readonly bool _loaded;
 
     public SettingsWindow(Window owner, VaultSession session)
     {
@@ -25,12 +26,24 @@ public partial class SettingsWindow : ChromeWindow
         AutoLockBox.Text = s.AutoLockMinutes.ToString();
         ClipboardBox.Text = s.ClipboardClearSeconds.ToString();
         LockWithWindowsBox.IsChecked = s.LockOnWindowsLock;
+        HideCodesBox.IsChecked = s.HideCodes;
+        BlockCaptureBox.IsChecked = s.BlockScreenCapture;
+        if (ChromeWindow.CaptureAlwaysAllowed)
+        {
+            BlockCaptureBox.IsEnabled = false;
+            BlockCaptureBox.ToolTip = "Warden was started with --allow-capture, so its windows can be captured until it is restarted without that switch.";
+        }
         ServerUrlBox.Text = session.Data.DeviceSync?.ServerUrl ?? string.Empty;
         VaultPathText.Text = session.Path;
         VersionText.Text = "Warden " + (typeof(SettingsWindow).Assembly.GetName().Version?.ToString(3) ?? "dev");
+        LicensesButton.Visibility = File.Exists(NoticesPath) ? Visibility.Visible : Visibility.Collapsed;
         RefreshSyncUi();
         RefreshSlots();
+        _loaded = true;
     }
+
+    /// <summary>The license texts of the libraries Warden ships with; installed next to Warden.exe.</summary>
+    private static string NoticesPath => System.IO.Path.Combine(AppContext.BaseDirectory, "THIRD-PARTY-NOTICES.txt");
 
     /// <summary>Opens Settings and immediately starts the "Add PIN" flow (used after a legacy vault was upgraded).</summary>
     public void StartAddPin() => Loaded += (_, _) => AddPin_Click(this, new RoutedEventArgs());
@@ -120,12 +133,22 @@ public partial class SettingsWindow : ChromeWindow
         if (!int.TryParse(AutoLockBox.Text.Trim(), out var autoLock) || autoLock is < 0 or > 1440) { ShowError("Auto-lock must be 0–1440 minutes."); return false; }
         if (!int.TryParse(ClipboardBox.Text.Trim(), out var clip) || clip is < 0 or > 600) { ShowError("Clipboard clear must be 0–600 seconds."); return false; }
         var s = _session.Data.Settings;
-        bool changed = s.AutoLockMinutes != autoLock || s.ClipboardClearSeconds != clip || s.LockOnWindowsLock != (LockWithWindowsBox.IsChecked == true);
+        bool hide = HideCodesBox.IsChecked == true, block = BlockCaptureBox.IsChecked == true;
+        bool changed = s.AutoLockMinutes != autoLock || s.ClipboardClearSeconds != clip || s.LockOnWindowsLock != (LockWithWindowsBox.IsChecked == true)
+                       || s.HideCodes != hide || s.BlockScreenCapture != block;
         s.AutoLockMinutes = autoLock;
         s.ClipboardClearSeconds = clip;
         s.LockOnWindowsLock = LockWithWindowsBox.IsChecked == true;
+        s.HideCodes = hide;
+        s.BlockScreenCapture = block;
         if (changed) _session.Save();
         return true;
+    }
+
+    /// <summary>Takes effect at once, so the switch can be flipped right before sharing the screen. Saved when Settings closes.</summary>
+    private void BlockCapture_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loaded) ChromeWindow.SetBlockCapture(BlockCaptureBox.IsChecked == true);
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)
@@ -332,6 +355,30 @@ public partial class SettingsWindow : ChromeWindow
             _session.Save();
             ShowInfo($"Imported. {changed} account(s) added or updated.");
         });
+    }
+
+    // ---------- import from other authenticators ----------
+
+    private void ImportOther_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        ErrorBox.Visibility = InfoBox.Visibility = Visibility.Collapsed;
+        int added = ImportFlow.FromFile(this, _session);
+        if (added > 0) ShowInfo(added == 1 ? "Imported 1 account." : $"Imported {added} accounts.");
+    }
+
+    private void ImportScreen_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        ErrorBox.Visibility = InfoBox.Visibility = Visibility.Collapsed;
+        int added = ImportFlow.FromScreen(this, _session);
+        if (added > 0) ShowInfo(added == 1 ? "Imported 1 account." : $"Imported {added} accounts.");
+    }
+
+    private void Licenses_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("notepad.exe", $"\"{NoticesPath}\"") { UseShellExecute = false }); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { ShowError("Could not open the license file: " + ex.Message); }
     }
 
     // ---------- unlock methods ----------

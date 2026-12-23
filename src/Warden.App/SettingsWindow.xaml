@@ -44,7 +44,7 @@
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE72E;" Foreground="{StaticResource Accent2Brush}" Margin="0,0,9,0"/>
-                                <TextBlock Text="Lock" Style="{StaticResource H2}"/>
+                                <TextBlock Text="Lock and privacy" Style="{StaticResource H2}"/>
                             </StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -61,6 +61,11 @@
                                 </StackPanel>
                             </Grid>
                             <CheckBox x:Name="LockWithWindowsBox" Style="{StaticResource Switch}" Content="Lock Warden when Windows locks (Win+L)" Margin="0,14,0,2"/>
+                            <CheckBox x:Name="HideCodesBox" Style="{StaticResource Switch}" Content="Hide codes until I click a row (the click still copies)" Margin="0,10,0,2"
+                                      ToolTip="Shows dots instead of codes, so nobody reads them over your shoulder. A clicked row shows its code for 10 seconds."/>
+                            <CheckBox x:Name="BlockCaptureBox" Style="{StaticResource Switch}" Content="Keep Warden out of screenshots, recordings and screen sharing" Margin="0,10,0,2"
+                                      Checked="BlockCapture_Changed" Unchecked="BlockCapture_Changed"
+                                      ToolTip="Warden's windows are left out of anything that captures the screen: Snipping Tool, Teams or Zoom sharing, recorders. The unlock screen is always protected."/>
                         </StackPanel>
                     </Border>
 
@@ -116,6 +121,16 @@
                                 <Button Content="Export encrypted backup…" Click="Export_Click" Margin="0,0,8,6"/>
                                 <Button Content="Import backup…" Click="Import_Click" Margin="0,0,8,6"/>
                             </WrapPanel>
+                            <TextBlock Text="MOVING FROM ANOTHER AUTHENTICATOR" Style="{StaticResource Label}"/>
+                            <TextBlock Style="{StaticResource Muted}">
+                                Reads Google Authenticator export codes and the unencrypted exports of Aegis, 2FAS, Bitwarden, FreeOTP+, andOTP and Raivo, or any list of otpauth:// links. Accounts you already have are skipped.
+                            </TextBlock>
+                            <WrapPanel Margin="0,12,0,0">
+                                <Button Content="Import a file or picture…" Click="ImportOther_Click" Margin="0,0,8,6"
+                                        ToolTip="An export file, or a saved picture of an export QR code (Ctrl+I in the main window)"/>
+                                <Button Content="Scan export QR on screen" Click="ImportScreen_Click" Margin="0,0,8,6"
+                                        ToolTip="Reads every QR code visible on your monitors, e.g. a photo of Google Authenticator's Transfer accounts code"/>
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
 
@@ -129,6 +144,8 @@
                             <TextBlock x:Name="VaultPathText" Style="{StaticResource Muted}" FontSize="11"/>
                             <WrapPanel Margin="0,12,0,0">
                                 <Button Content="Open vault folder" Click="OpenFolder_Click" Margin="0,0,8,6"/>
+                                <Button x:Name="LicensesButton" Content="Open-source licenses" Click="Licenses_Click" Margin="0,0,8,6"
+                                        ToolTip="Warden uses libsodium, Sodium.Core and ZXing.Net; this opens their license texts"/>
                             </WrapPanel>
                         </StackPanel>
                     </Border>

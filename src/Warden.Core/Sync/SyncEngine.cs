@@ -171,5 +171,5 @@ public static class SyncMerge
     }
 
     private static string Fingerprint(OtpEntry e)
-        => $"{e.UpdatedAt}|{e.Deleted}|{e.Counter}|{e.Issuer}|{e.Label}|{e.Type}|{e.Algorithm}|{e.Digits}|{e.Period}|{Convert.ToBase64String(e.Secret)}";
+        => $"{e.UpdatedAt}|{e.Deleted}|{e.Counter}|{e.Issuer}|{e.Label}|{e.Type}|{e.Algorithm}|{e.Digits}|{e.Period}|{e.Pinned}|{Convert.ToBase64String(e.Secret)}";
 }

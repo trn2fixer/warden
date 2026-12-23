@@ -25,11 +25,16 @@ public static class OtpAuthUri
         var type = uri.Host.ToLowerInvariant();
         if (type == "totp") entry.Type = OtpType.Totp;
         else if (type == "hotp") entry.Type = OtpType.Hotp;
-        else { error = $"Unsupported type '{uri.Host}'. Only totp and hotp are supported."; return false; }
+        else if (type == "steam") entry.Type = OtpType.Steam;
+        else { error = $"Unsupported type '{uri.Host}'. Only totp, hotp and steam are supported."; return false; }
 
         // Path is "/Issuer:account" or "/account". Decode %xx and '+' is NOT a space here, so use UnescapeDataString.
         var label = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'));
         var query = HttpUtility.ParseQueryString(uri.Query);
+
+        // Some apps write Steam Guard entries as totp with an encoder hint.
+        if (entry.Type == OtpType.Totp && string.Equals(query["encoder"], "steam", StringComparison.OrdinalIgnoreCase))
+            entry.Type = OtpType.Steam;
 
         var secretText = query["secret"];
         if (!Base32.TryDecode(secretText, out var secret) || secret.Length == 0)
@@ -81,6 +86,13 @@ public static class OtpAuthUri
             if (!long.TryParse(query["counter"] ?? "0", out var counter) || counter < 0) { error = "Invalid counter."; return false; }
             entry.Counter = counter;
         }
+        if (entry.Type == OtpType.Steam)
+        {
+            // Steam Guard has one fixed shape; whatever the link says about digits or period does not apply.
+            entry.Algorithm = OtpAlgorithm.Sha1;
+            entry.Digits = Totp.SteamDigits;
+            entry.Period = Totp.SteamPeriod;
+        }
 
         try { entry.Validate(); }
         catch (InvalidOperationException ex) { error = ex.Message; return false; }
@@ -89,7 +101,7 @@ public static class OtpAuthUri
 
     public static string Build(OtpEntry e)
     {
-        var type = e.Type == OtpType.Hotp ? "hotp" : "totp";
+        var type = e.Type switch { OtpType.Hotp => "hotp", OtpType.Steam => "steam", _ => "totp" };
         var label = string.IsNullOrWhiteSpace(e.Issuer)
             ? Uri.EscapeDataString(e.Label)
             : Uri.EscapeDataString(e.Issuer) + ":" + Uri.EscapeDataString(e.Label);

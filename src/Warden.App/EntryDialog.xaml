@@ -15,13 +15,13 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Button Grid.Column="0" Margin="0,0,5,0" Click="Scan_Click" Padding="12,10"
-                            ToolTip="Moves Warden aside for a moment, screenshots all monitors, and reads any QR code it finds (Alt+S)">
+                            ToolTip="Moves Warden aside for a moment, screenshots all monitors, and reads any QR code it finds, including Google Authenticator export codes (Alt+S)">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Icon}" Text="&#xE8B8;" Foreground="{StaticResource Accent2Brush}" Margin="0,0,9,0"/>
                             <AccessText Text="_Scan QR on screen"/>
                         </StackPanel>
                     </Button>
-                    <Button Grid.Column="1" Margin="5,0,0,0" Click="PasteUri_Click" Padding="12,10" ToolTip="Paste an otpauth:// link from the clipboard (Alt+P)">
+                    <Button Grid.Column="1" Margin="5,0,0,0" Click="PasteUri_Click" Padding="12,10" ToolTip="Paste an otpauth:// link (or a list of them) from the clipboard (Alt+P)">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Icon}" Text="&#xE77F;" Foreground="{StaticResource Accent2Brush}" Margin="0,0,9,0"/>
                             <AccessText Text="_Paste otpauth link"/>
@@ -41,35 +41,37 @@
                     <Expander.Header>
                         <TextBlock Text="Advanced" Style="{StaticResource Muted}" FontWeight="SemiBold"/>
                     </Expander.Header>
-                    <Grid Margin="0,6,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <TextBlock Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Text="TYPE" Style="{StaticResource Label}" Margin="0,4,0,6"/>
-                        <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal">
+                    <StackPanel Margin="0,6,0,0">
+                        <TextBlock Text="TYPE" Style="{StaticResource Label}" Margin="0,4,0,6"/>
+                        <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="TotpPill" Style="{StaticResource Pill}" Content="Time-based (TOTP)" IsChecked="True" Checked="Type_Changed"/>
                             <RadioButton x:Name="HotpPill" Style="{StaticResource Pill}" Content="Counter-based (HOTP)" Checked="Type_Changed"/>
+                            <RadioButton x:Name="SteamPill" Style="{StaticResource Pill}" Content="Steam Guard" Checked="Type_Changed"
+                                         ToolTip="Steam's own five-character codes. Needs the shared secret of your Steam account."/>
                         </StackPanel>
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="ALGORITHM" Style="{StaticResource Label}"/>
-                        <TextBlock Grid.Row="2" Grid.Column="1" Text="DIGITS" Style="{StaticResource Label}" Margin="10,12,0,5"/>
-                        <ComboBox x:Name="AlgoBox" Grid.Row="3" Grid.Column="0">
-                            <ComboBoxItem Content="SHA1 (default)" IsSelected="True"/>
-                            <ComboBoxItem Content="SHA256"/>
-                            <ComboBoxItem Content="SHA512"/>
-                        </ComboBox>
-                        <ComboBox x:Name="DigitsBox" Grid.Row="3" Grid.Column="1" Margin="10,0,0,0">
-                            <ComboBoxItem Content="6" IsSelected="True"/>
-                            <ComboBoxItem Content="7"/>
-                            <ComboBoxItem Content="8"/>
-                        </ComboBox>
-                    </Grid>
+                        <Grid x:Name="AlgoGrid">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="ALGORITHM" Style="{StaticResource Label}"/>
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="DIGITS" Style="{StaticResource Label}" Margin="10,12,0,5"/>
+                            <ComboBox x:Name="AlgoBox" Grid.Row="1" Grid.Column="0">
+                                <ComboBoxItem Content="SHA1 (default)" IsSelected="True"/>
+                                <ComboBoxItem Content="SHA256"/>
+                                <ComboBoxItem Content="SHA512"/>
+                            </ComboBox>
+                            <ComboBox x:Name="DigitsBox" Grid.Row="1" Grid.Column="1" Margin="10,0,0,0">
+                                <ComboBoxItem Content="6" IsSelected="True"/>
+                                <ComboBoxItem Content="7"/>
+                                <ComboBoxItem Content="8"/>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
                 </Expander>
                 <StackPanel x:Name="PeriodPanel" Visibility="Collapsed">
                     <TextBlock x:Name="PeriodLabel" Text="PERIOD (seconds)" Style="{StaticResource Label}"/>

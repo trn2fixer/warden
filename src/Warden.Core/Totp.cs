@@ -3,13 +3,17 @@ using System.Security.Cryptography;
 namespace Warden.Core;
 
 public enum OtpAlgorithm { Sha1, Sha256, Sha512 }
-public enum OtpType { Totp, Hotp }
+/// <summary>Steam is TOTP (SHA-1, 30 s) with Steam Guard's own 5-character alphabet instead of digits.</summary>
+public enum OtpType { Totp, Hotp, Steam }
 
-/// <summary>RFC 4226 (HOTP) and RFC 6238 (TOTP) one-time passwords.</summary>
+/// <summary>RFC 4226 (HOTP) and RFC 6238 (TOTP) one-time passwords, plus Steam Guard's variant.</summary>
 public static class Totp
 {
     public const int DefaultDigits = 6;
     public const int DefaultPeriod = 30;
+    public const int SteamDigits = 5;
+    public const int SteamPeriod = 30;
+    private const string SteamAlphabet = "23456789BCDFGHJKMNPQRTVWXY";
 
     /// <summary>Computes the TOTP code for the given Unix time (seconds).</summary>
     public static string Compute(ReadOnlySpan<byte> secret, long unixSeconds, int digits = DefaultDigits,
@@ -33,6 +37,33 @@ public static class Totp
         OtpAlgorithm algorithm = OtpAlgorithm.Sha1)
     {
         if (digits is < 4 or > 10) throw new ArgumentOutOfRangeException(nameof(digits), "Digits must be 4..10.");
+
+        long modulus = 1;
+        for (int i = 0; i < digits; i++) modulus *= 10;
+        long code = Truncate(secret, counter, algorithm) % modulus;
+        return code.ToString().PadLeft(digits, '0');
+    }
+
+    /// <summary>
+    /// Steam Guard code: the TOTP value (SHA-1, 30-second step) written as five characters of Steam's
+    /// 26-letter alphabet, least significant first.
+    /// </summary>
+    public static string Steam(ReadOnlySpan<byte> secret, long unixSeconds)
+    {
+        long counter = (long)Math.Floor(unixSeconds / (double)SteamPeriod);
+        int value = Truncate(secret, counter, OtpAlgorithm.Sha1);
+        Span<char> chars = stackalloc char[SteamDigits];
+        for (int i = 0; i < SteamDigits; i++)
+        {
+            chars[i] = SteamAlphabet[value % SteamAlphabet.Length];
+            value /= SteamAlphabet.Length;
+        }
+        return new string(chars);
+    }
+
+    /// <summary>RFC 4226 section 5.3: HMAC over the big-endian counter, then the 31-bit dynamic truncation.</summary>
+    private static int Truncate(ReadOnlySpan<byte> secret, long counter, OtpAlgorithm algorithm)
+    {
         if (secret.IsEmpty) throw new ArgumentException("Secret is empty.", nameof(secret));
 
         Span<byte> counterBytes = stackalloc byte[8];
@@ -57,18 +88,14 @@ public static class Totp
                    | ((mac[offset + 2] & 0xFF) << 8)
                    | (mac[offset + 3] & 0xFF);
 
-        long modulus = 1;
-        for (int i = 0; i < digits; i++) modulus *= 10;
-        long code = binary % modulus;
-
         CryptographicOperations.ZeroMemory(mac);
-        return code.ToString().PadLeft(digits, '0');
+        return binary;
     }
 
-    /// <summary>"123456" -> "123 456", "12345678" -> "1234 5678". Display only.</summary>
+    /// <summary>"123456" -> "123 456", "12345678" -> "1234 5678". Display only. Five-character codes stay whole.</summary>
     public static string Group(string code)
     {
-        if (code.Length <= 4) return code;
+        if (code.Length <= 5) return code;
         int half = code.Length / 2;
         return code[..half] + " " + code[half..];
     }

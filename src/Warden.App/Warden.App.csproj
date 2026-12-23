@@ -14,7 +14,7 @@
     <Company>trn2fixer</Company>
     <AssemblyName>Warden</AssemblyName>
     <RootNamespace>Warden.App</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Description>Warden: an offline-first, zero-knowledge-synced two-factor authenticator.</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -35,6 +35,8 @@
   <ItemGroup>
     <!-- Window/taskbar icon (pack://application:,,,/Assets/warden.ico) -->
     <Resource Include="Assets\warden.ico" />
+    <!-- License texts of the bundled libraries: a plain file next to Warden.exe (Settings has a button that opens it). -->
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
 </Project>

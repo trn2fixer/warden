@@ -86,7 +86,7 @@ function Totp($secretB32, $unix) {
 }
 
 # ---------- 1. First run: create a vault (PIN bound to this PC's TPM, recommended default) ----------
-$p = Start-Process -FilePath $exe -ArgumentList "--vault `"$vault`"" -PassThru
+$p = Start-Process -FilePath $exe -ArgumentList "--allow-capture --vault `"$vault`"" -PassThru
 $script:target = $p
 Start-Sleep -Seconds 3
 Shot "01-create"
@@ -194,7 +194,7 @@ Check $exited "app exits when the main window is closed"
 Check ($exited -and $p.ExitCode -eq 0) "exit code 0 (was $($p.ExitCode))"
 Check (Test-Path "$vault.bak") "previous vault version kept as .bak"
 
-$p2 = Start-Process -FilePath $exe -ArgumentList "--vault `"$vault`"" -PassThru
+$p2 = Start-Process -FilePath $exe -ArgumentList "--allow-capture --vault `"$vault`"" -PassThru
 $script:target = $p2
 Start-Sleep -Seconds 3
 Keys $pass; Keys "{ENTER}"; Start-Sleep -Seconds 4

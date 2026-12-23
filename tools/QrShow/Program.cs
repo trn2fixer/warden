@@ -1,6 +1,7 @@
 // Dev helper: shows a QR code for an otpauth:// URI in a window at the top-left of the primary screen,
 // so the "Scan QR code on screen" path can be exercised without a real setup page.
 // Usage: dotnet run --project tools/QrShow -- [otpauth-uri] [seconds-to-stay-open]
+//        dotnet run --project tools/QrShow -- <uri> --png <file.png>     (writes a picture instead of showing a window)
 using System.Drawing;
 using System.Windows.Forms;
 using ZXing;
@@ -15,6 +16,13 @@ var bmp = new Bitmap(matrix.Width, matrix.Height);
 for (int y = 0; y < matrix.Height; y++)
     for (int x = 0; x < matrix.Width; x++)
         bmp.SetPixel(x, y, matrix[x, y] ? Color.Black : Color.White);
+
+int pngAt = Array.IndexOf(args, "--png");
+if (pngAt >= 0 && pngAt + 1 < args.Length)
+{
+    bmp.Save(args[pngAt + 1], System.Drawing.Imaging.ImageFormat.Png);
+    return;
+}
 
 ApplicationConfiguration.Initialize();
 var form = new Form

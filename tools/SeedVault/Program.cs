@@ -13,8 +13,9 @@ if (File.Exists(path)) File.Delete(path);
 var data = new VaultData();
 data.Entries.Add(new OtpEntry { Issuer = "GitHub", Label = "trn2fixer", Secret = Base32.Decode("JBSWY3DPEHPK3PXP") });
 data.Entries.Add(new OtpEntry { Issuer = "Cloudflare", Label = "me@example.com", Secret = Base32.Decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), Algorithm = OtpAlgorithm.Sha256, Digits = 8 });
-data.Entries.Add(new OtpEntry { Issuer = "Proton", Label = "warden-test", Secret = Base32.Decode("KRSXG5CTMVRXEZLUKN2XAZLSKNSWG4TFOQ") });
+data.Entries.Add(new OtpEntry { Issuer = "Proton", Label = "warden-test", Secret = Base32.Decode("KRSXG5CTMVRXEZLUKN2XAZLSKNSWG4TFOQ"), Pinned = true });
 data.Entries.Add(new OtpEntry { Issuer = "", Label = "legacy-hotp-token", Secret = Base32.Decode("JBSWY3DPEHPK3PXP"), Type = OtpType.Hotp, Counter = 3 });
+data.Entries.Add(new OtpEntry { Issuer = "Steam", Label = "gamer", Secret = Base32.Decode("ONSWG4TFOQQGM33SEBZXIZLBNU"), Type = OtpType.Steam, Digits = Totp.SteamDigits });
 
 var vmk = KeySlots.NewVmk();
 var header = new VaultHeader();

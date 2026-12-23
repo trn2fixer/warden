@@ -28,7 +28,7 @@ function Check($ok, $what) { if ($ok) { Write-Output "PASS  $what" } else { Writ
 dotnet run --project (Join-Path $root "tools\SeedVault") -c Debug -- $vault $pass $SyncUrl | Out-Host
 
 $exe = Join-Path $root "src\Warden.App\bin\Debug\net8.0-windows\Warden.exe"
-$p = Start-Process -FilePath $exe -ArgumentList "--vault `"$vault`"" -PassThru
+$p = Start-Process -FilePath $exe -ArgumentList "--allow-capture --vault `"$vault`"" -PassThru
 Start-Sleep -Seconds 3
 function Keys($k) {
     if ([Fg3]::Pid() -ne $p.Id) { [Microsoft.VisualBasic.Interaction]::AppActivate($p.Id); Start-Sleep -Milliseconds 400 }

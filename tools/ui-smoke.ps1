@@ -13,7 +13,7 @@ if ($SyncUrl) { $seedArgs += $SyncUrl }
 dotnet run --project (Join-Path $root "tools\SeedVault") -c Debug -- @seedArgs | Out-Host
 
 $exe = Join-Path $root "src\Warden.App\bin\Debug\net8.0-windows\Warden.exe"
-$p = Start-Process -FilePath $exe -ArgumentList "--vault `"$vault`"" -PassThru
+$p = Start-Process -FilePath $exe -ArgumentList "--allow-capture --vault `"$vault`"" -PassThru
 Start-Sleep -Seconds 3
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing

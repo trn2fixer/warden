@@ -44,6 +44,10 @@ public sealed class AppSettings
     /// <summary>0 = leave the code on the clipboard.</summary>
     public int ClipboardClearSeconds { get; set; } = 20;
     public bool LockOnWindowsLock { get; set; } = true;
+    /// <summary>Show dots instead of codes until a row is clicked (the click still copies the code).</summary>
+    public bool HideCodes { get; set; }
+    /// <summary>Keep Warden's windows out of screenshots, screen recordings and screen sharing.</summary>
+    public bool BlockScreenCapture { get; set; } = true;
 }
 
 public sealed class SyncSettings

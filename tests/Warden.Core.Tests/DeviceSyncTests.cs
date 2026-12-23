@@ -54,6 +54,7 @@ public class DeviceIdentityTests
 }
 
 /// <summary>Live protocol tests against a running server (skipped without WARDEN_SYNC_URL).</summary>
+[Collection("device-sync-client")]
 public class DeviceSyncIntegrationTests
 {
     private static readonly string? ServerUrl = Environment.GetEnvironmentVariable("WARDEN_SYNC_URL");
@@ -135,6 +136,48 @@ public class DeviceSyncIntegrationTests
 
         await DeviceSyncEngine.DeleteAccountAsync(a);
         await Assert.ThrowsAsync<SyncException>(() => DeviceSyncEngine.SyncAsync(c));
+    }
+
+    [SkippableFact]
+    public async Task Pins_Steam_Entries_And_Unknown_Fields_Reach_The_Other_Device()
+    {
+        Skip.If(ServerUrl is null, "WARDEN_SYNC_URL not set");
+
+        var paper = HumanKey.Generate();
+        var (recSignPub, recBoxPub) = DeviceIdentity.RecoveryPublicKeys(paper);
+        var a = new VaultData();
+        var plain = Entry("GitHub");
+        a.Entries.Add(plain);
+        await DeviceSyncEngine.CreateAccountAsync(a, ServerUrl!, "Desktop-A", recSignPub, recBoxPub);
+
+        // A server behind Cloudflare sends a Date header, which doubles as a clock comparison (the local dev
+        // server sends none). When it is there, both ends agree to within the usual few seconds.
+        if (DeviceSyncClient.LastClockSkew is { } skew) Assert.InRange(skew.TotalSeconds, -60, 60);
+
+        // A second device joins through the recovery key and pulls.
+        var b = new VaultData();
+        await DeviceSyncEngine.RecoverAsync(b, ServerUrl!, paper, "Laptop-B");
+        Assert.Single(b.LiveEntries);
+
+        // A pins an account, adds a Steam Guard account, and carries a field from some future version.
+        plain.Pinned = true;
+        plain.Extra = new Dictionary<string, System.Text.Json.JsonElement> { ["Notes"] = System.Text.Json.JsonDocument.Parse("\"kept\"").RootElement.Clone() };
+        plain.Touch();
+        a.Entries.Add(new OtpEntry { Issuer = "Steam", Label = "gamer", Secret = Base32.Decode("JBSWY3DPEHPK3PXP"), Type = OtpType.Steam, Digits = Totp.SteamDigits });
+        Assert.Equal(SyncOutcome.Pushed, (await DeviceSyncEngine.SyncAsync(a)).Outcome);
+
+        Assert.Equal(SyncOutcome.Pulled, (await DeviceSyncEngine.SyncAsync(b)).Outcome);
+        var pulled = b.Entries.Single(e => e.Id == plain.Id);
+        Assert.True(pulled.Pinned);
+        Assert.Equal("kept", pulled.Extra!["Notes"].GetString());
+        var steam = b.Entries.Single(e => e.Type == OtpType.Steam);
+        Assert.Equal("2KM2P", steam.CurrentCode(1700000000));
+
+        // Nothing left to do on either side: a second sync must not ping-pong.
+        Assert.Equal(SyncOutcome.UpToDate, (await DeviceSyncEngine.SyncAsync(b)).Outcome);
+        Assert.Equal(SyncOutcome.UpToDate, (await DeviceSyncEngine.SyncAsync(a)).Outcome);
+
+        await DeviceSyncEngine.DeleteAccountAsync(a);
     }
 
     [SkippableFact]

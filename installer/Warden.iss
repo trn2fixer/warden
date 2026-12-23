@@ -8,6 +8,10 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; "-needs-dotnet" for the small build that relies on an installed .NET 8 Desktop Runtime; empty for the self-contained one.
+#ifndef Suffix
+  #define Suffix ""
+#endif
 
 [Setup]
 AppId={{3B6F0E2A-58C4-4D19-9A7E-2C1D8F4B6E05}
@@ -22,7 +26,7 @@ DisableDirPage=yes
 DisableReadyPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist
-OutputBaseFilename=WardenSetup-{#AppVersion}
+OutputBaseFilename=WardenSetup-{#AppVersion}{#Suffix}
 SetupIconFile=..\src\Warden.App\Assets\warden.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -44,9 +48,15 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 
+[InstallDelete]
+; Remove the previous version's libraries first, so switching between the self-contained and the small
+; build never leaves stale runtime files behind. The vault is in a different folder and is not touched.
+Type: files; Name: "{app}\*.dll"
+
 [Files]
-Source: "..\dist\publish\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\dist\publish\libsodium.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Everything the publish step produced: Warden.exe, libsodium.dll, the license notices and, in the
+; self-contained build, the .NET runtime's native libraries.
+Source: "..\dist\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "{#AppUserModelID}"; Comment: "Two-factor authenticator"

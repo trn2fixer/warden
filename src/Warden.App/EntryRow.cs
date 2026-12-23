@@ -15,11 +15,19 @@ public sealed class EntryRow : INotifyPropertyChanged
         Color.FromRgb(0x3F, 0xA9, 0xF5), Color.FromRgb(0x9B, 0x6B, 0xFF), Color.FromRgb(0x4C, 0xC9, 0x6A), Color.FromRgb(0xFF, 0x7A, 0x59),
     };
 
+    /// <summary>How long a hidden code stays readable after its row was clicked.</summary>
+    private static readonly TimeSpan RevealTime = TimeSpan.FromSeconds(10);
+
+    /// <summary>The "hide codes until I click a row" setting. Set by the main window; rows read it on every tick.</summary>
+    public static bool HideCodes { get; set; }
+
     private long _lastCounter = long.MinValue;
     private string _code = string.Empty;
+    private string _displayCode = string.Empty;
     private int _remaining;
     private double _progress;
     private bool _justCopied;
+    private DateTime _revealedUntil = DateTime.MinValue;
 
     public OtpEntry Entry { get; }
 
@@ -31,13 +39,21 @@ public sealed class EntryRow : INotifyPropertyChanged
     }
 
     public string Title => string.IsNullOrWhiteSpace(Entry.Issuer) ? Entry.Label : Entry.Issuer;
-    public string Subtitle => string.IsNullOrWhiteSpace(Entry.Issuer) ? (Entry.Type == OtpType.Hotp ? "Counter-based" : string.Empty) : Entry.Label;
+    public string Subtitle => string.IsNullOrWhiteSpace(Entry.Issuer)
+        ? Entry.Type switch { OtpType.Hotp => "Counter-based", OtpType.Steam => "Steam Guard", _ => string.Empty }
+        : Entry.Label;
     public string Initial => Title.Length == 0 ? "?" : Title.Substring(0, 1).ToUpperInvariant();
     public Brush AvatarBrush { get; private set; }
     public bool IsHotp => Entry.Type == OtpType.Hotp;
-    public bool IsTotp => Entry.Type == OtpType.Totp;
+    /// <summary>Time-based codes (TOTP and Steam Guard) get the countdown ring.</summary>
+    public bool IsTotp => Entry.IsTimeBased;
+    public bool IsPinned => Entry.Pinned;
+    public string PinMenuText => Entry.Pinned ? "Unpin" : "Pin to top";
 
-    public string Code { get => _code; private set => Set(ref _code, value); }
+    /// <summary>The grouped code ("123 456").</summary>
+    public string Code { get => _code; private set { if (Set(ref _code, value)) UpdateDisplayCode(); } }
+    /// <summary>What the row shows: the code, or dots while codes are hidden.</summary>
+    public string DisplayCode { get => _displayCode; private set => Set(ref _displayCode, value); }
     public int Remaining { get => _remaining; private set { if (Set(ref _remaining, value)) OnPropertyChanged(nameof(RemainingText)); } }
     public string RemainingText => Remaining.ToString();
     /// <summary>1.0 = fresh code, 0.0 = about to roll over.</summary>
@@ -46,6 +62,26 @@ public sealed class EntryRow : INotifyPropertyChanged
     public bool JustCopied { get => _justCopied; set => Set(ref _justCopied, value); }
 
     public string RawCode { get; private set; } = string.Empty;
+
+    /// <summary>Shows the real code for a few seconds while codes are hidden (called when the row is clicked).</summary>
+    public void Reveal()
+    {
+        _revealedUntil = DateTime.UtcNow + RevealTime;
+        UpdateDisplayCode();
+    }
+
+    private void UpdateDisplayCode()
+    {
+        bool hidden = HideCodes && DateTime.UtcNow >= _revealedUntil;
+        DisplayCode = hidden ? Mask(_code) : _code;
+    }
+
+    private static string Mask(string code)
+    {
+        var chars = code.ToCharArray();
+        for (int i = 0; i < chars.Length; i++) if (chars[i] != ' ') chars[i] = '\u2022';
+        return new string(chars);
+    }
 
     public void Tick(long unixSeconds)
     {
@@ -58,10 +94,12 @@ public sealed class EntryRow : INotifyPropertyChanged
                 Code = Totp.Group(RawCode);
                 _lastCounter = Entry.Counter;
             }
+            UpdateDisplayCode();
             return;
         }
 
-        long counter = unixSeconds / Entry.Period;
+        int period = Math.Max(1, Entry.EffectivePeriod);
+        long counter = unixSeconds / period;
         if (counter != _lastCounter)
         {
             RawCode = Entry.CurrentCode(unixSeconds);
@@ -69,9 +107,10 @@ public sealed class EntryRow : INotifyPropertyChanged
             _lastCounter = counter;
         }
         bool wasExpiring = IsExpiring;
-        Remaining = Totp.SecondsRemaining(unixSeconds, Entry.Period);
-        Progress = Remaining / (double)Entry.Period;
+        Remaining = Totp.SecondsRemaining(unixSeconds, period);
+        Progress = Remaining / (double)period;
         if (wasExpiring != IsExpiring) OnPropertyChanged(nameof(IsExpiring));
+        UpdateDisplayCode();
     }
 
     /// <summary>Call after the entry was edited so the title/code refresh.</summary>
@@ -80,7 +119,7 @@ public sealed class EntryRow : INotifyPropertyChanged
         _lastCounter = long.MinValue;
         AvatarBrush = MakeAvatarBrush(Title);
         Tick(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        foreach (var name in new[] { nameof(Title), nameof(Subtitle), nameof(Initial), nameof(AvatarBrush), nameof(IsHotp), nameof(IsTotp), nameof(IsExpiring) })
+        foreach (var name in new[] { nameof(Title), nameof(Subtitle), nameof(Initial), nameof(AvatarBrush), nameof(IsHotp), nameof(IsTotp), nameof(IsExpiring), nameof(IsPinned), nameof(PinMenuText) })
             OnPropertyChanged(name);
     }
 

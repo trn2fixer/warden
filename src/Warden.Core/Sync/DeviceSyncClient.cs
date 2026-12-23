@@ -190,10 +190,22 @@ public sealed class DeviceSyncClient
             request.Content = new ByteArrayContent(body);
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         }
-        try { return await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct); }
+        try
+        {
+            var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            // The server's Date header doubles as a clock check: time-based codes are wrong when this PC's clock is off.
+            if (response.Headers.Date is { } serverTime) LastClockSkew = DateTimeOffset.UtcNow - serverTime;
+            return response;
+        }
         catch (HttpRequestException ex) { throw new SyncException($"Could not reach the sync server: {ex.Message}"); }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new SyncException("The sync server did not respond in time."); }
     }
+
+    /// <summary>
+    /// This PC's clock minus the sync server's, from the most recent response (positive = this PC is ahead).
+    /// Accurate to a second or two; null until a server has answered.
+    /// </summary>
+    public static TimeSpan? LastClockSkew { get; private set; }
 
     private static async Task<T> Read<T>(HttpResponseMessage response, CancellationToken ct)
         => await JsonSerializer.DeserializeAsync<T>(await response.Content.ReadAsStreamAsync(ct), Json, ct) ?? throw new SyncException("Empty response from server.");
@@ -214,11 +226,22 @@ public sealed class DeviceSyncClient
         catch { /* best effort */ }
         throw new SyncException(response.StatusCode switch
         {
+            HttpStatusCode.Unauthorized when LastClockSkew is { } skew && Math.Abs(skew.TotalSeconds) >= 60
+                => $"The server rejected the request because this PC's clock is off by about {DescribeSkew(skew)}. Open Windows Settings, Time & language, Date & time and press Sync now.",
             HttpStatusCode.Unauthorized => "The server rejected this device's signature. It may have been removed from the account, or the clock on this PC is off.",
             HttpStatusCode.Forbidden => "The server refused the request" + detail,
             HttpStatusCode.RequestEntityTooLarge => "The vault is too large for the server.",
             _ => $"Sync server error {(int)response.StatusCode}{detail}",
         }, response.StatusCode);
+    }
+
+    /// <summary>"3 minutes", "45 seconds", "2 hours": the size of a clock difference, without its direction.</summary>
+    public static string DescribeSkew(TimeSpan skew)
+    {
+        var s = Math.Abs(skew.TotalSeconds);
+        if (s < 90) return $"{Math.Round(s)} seconds";
+        if (s < 5400) return $"{Math.Round(s / 60)} minutes";
+        return $"{Math.Round(s / 3600)} hours";
     }
 
     private static byte[] Serialize<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Json);

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -6,6 +7,7 @@ using System.Windows.Threading;
 using Warden.App.Controls;
 using Warden.App.Services;
 using Warden.Core;
+using Warden.Core.Sync;
 
 namespace Warden.App;
 
@@ -17,16 +19,24 @@ public partial class MainWindow : ChromeWindow
     public static readonly RoutedCommand SyncCommand = new();
     public static readonly RoutedCommand SettingsCommand = new();
     public static readonly RoutedCommand ApproveCommand = new();
+    public static readonly RoutedCommand ImportCommand = new();
+
+    /// <summary>A clock this far from the server's makes time-based codes unreliable (most sites accept one 30 s step either way).</summary>
+    private const double ClockWarningSeconds = 20;
 
     private readonly VaultSession _session;
     private readonly List<EntryRow> _rows = new();
     private readonly ObservableCollection<EntryRow> _visible = new();
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly DispatcherTimer _syncDebounce = new() { Interval = TimeSpan.FromSeconds(1.5) };
+    private readonly DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(8) };
     private DateTime _lastActivity = DateTime.UtcNow;
     private CancellationTokenSource? _syncCts;
     private readonly Action<string> _syncStatusHandler;
     private bool _closed;
+
+    /// <summary>The account deleted last, kept for a few seconds so "Undo" can bring it back. The secret is zeroed when the bar goes away.</summary>
+    private (Guid Id, byte[] Secret, string Name)? _undo;
 
     public MainWindow(VaultSession session)
     {
@@ -40,12 +50,14 @@ public partial class MainWindow : ChromeWindow
         CommandBindings.Add(new CommandBinding(SyncCommand, (_, _) => RequestSync(immediate: true)));
         CommandBindings.Add(new CommandBinding(SettingsCommand, (_, _) => Settings_Click(this, new RoutedEventArgs())));
         CommandBindings.Add(new CommandBinding(ApproveCommand, (_, _) => ApproveNewPc()));
+        CommandBindings.Add(new CommandBinding(ImportCommand, (_, _) => ImportFromFile()));
 
         _syncStatusHandler = status => Dispatcher.BeginInvoke(() => { if (!_closed) SetSyncStatus(status); });
         _session.SyncStatusChanged += _syncStatusHandler;
 
         _tick.Tick += (_, _) => OnTick();
         _syncDebounce.Tick += (_, _) => { _syncDebounce.Stop(); RequestSync(immediate: true); };
+        _undoTimer.Tick += (_, _) => ForgetUndo();
 
         // Any keyboard or mouse input anywhere in the app (dialogs included) counts as activity for auto-lock.
         InputManager.Current.PreProcessInput += OnAnyInput;
@@ -62,6 +74,7 @@ public partial class MainWindow : ChromeWindow
             _closed = true;
             _tick.Stop();
             _syncDebounce.Stop();
+            ForgetUndo();
             _syncCts?.Cancel();
             _session.SyncStatusChanged -= _syncStatusHandler;
             InputManager.Current.PreProcessInput -= OnAnyInput;
@@ -79,9 +92,11 @@ public partial class MainWindow : ChromeWindow
     private void ReloadRows()
     {
         if (_closed) return;
+        EntryRow.HideCodes = _session.Data.Settings.HideCodes;
         _rows.Clear();
         foreach (var e in _session.Data.LiveEntries
-                     .OrderBy(e => string.IsNullOrWhiteSpace(e.Issuer) ? e.Label : e.Issuer, StringComparer.OrdinalIgnoreCase)
+                     .OrderByDescending(e => e.Pinned)
+                     .ThenBy(e => string.IsNullOrWhiteSpace(e.Issuer) ? e.Label : e.Issuer, StringComparer.OrdinalIgnoreCase)
                      .ThenBy(e => e.Label, StringComparer.OrdinalIgnoreCase))
             _rows.Add(new EntryRow(e));
         ApplyFilter();
@@ -123,11 +138,23 @@ public partial class MainWindow : ChromeWindow
 
     private void SetSyncStatus(string status)
     {
-        SyncText.Text = status;
         var key = status.StartsWith("Sync failed", StringComparison.Ordinal) ? "DangerBrush"
                 : status.StartsWith("Synced", StringComparison.Ordinal) ? "OkBrush"
                 : status.StartsWith("Syncing", StringComparison.Ordinal) ? "AccentBrush"
                 : "MutedBrush";
+        string? tip = null;
+
+        // A successful sync also told us what time the server thinks it is. Codes depend on the clock, so say so when it is off.
+        if (key == "OkBrush" && DeviceSyncClient.LastClockSkew is { } skew && Math.Abs(skew.TotalSeconds) >= ClockWarningSeconds)
+        {
+            var direction = skew > TimeSpan.Zero ? "fast" : "slow";
+            status = $"This PC's clock is {DeviceSyncClient.DescribeSkew(skew)} {direction} · codes may be rejected";
+            tip = "Time-based codes are calculated from the clock. Open Windows Settings, Time & language, Date & time and press Sync now.";
+            key = "WarnBrush";
+        }
+
+        SyncText.Text = status;
+        SyncText.ToolTip = tip;
         SyncDot.Fill = (System.Windows.Media.Brush)FindResource(key);
     }
 
@@ -163,9 +190,36 @@ public partial class MainWindow : ChromeWindow
     private void AddEntry()
     {
         var dlg = new EntryDialog(this, null);
-        if (dlg.ShowDialog() != true || dlg.Result is null) return;
+        if (dlg.ShowDialog() != true) return;
+
+        // The scan or paste turned out to hold several accounts (an export from another authenticator).
+        if (dlg.Imported is { } many)
+        {
+            AfterImport(ImportFlow.Apply(this, _session, many));
+            return;
+        }
+        if (dlg.Result is null) return;
+
+        var twin = _session.Data.LiveEntries.FirstOrDefault(e => e.SameCodesAs(dlg.Result));
+        if (twin is not null)
+        {
+            var answer = Ui.Ask(this,
+                $"This is the same secret key as \"{twin.DisplayName}\", which is already in Warden. Both rows would show identical codes.\n\nAdd it anyway?",
+                "Already in Warden", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+            if (answer != MessageBoxResult.Yes) { dlg.Result.Wipe(); return; }
+        }
         _session.Data.Entries.Add(dlg.Result);
         SaveAndSync();
+    }
+
+    private void ImportFromFile() => AfterImport(ImportFlow.FromFile(this, _session));
+
+    /// <summary>The import flow has already saved; refresh the list and tell the other PCs.</summary>
+    private void AfterImport(int added)
+    {
+        if (added <= 0 || _closed) return;
+        ReloadRows();
+        RequestSync(immediate: false);
     }
 
     private void EditEntry(EntryRow row)
@@ -186,26 +240,75 @@ public partial class MainWindow : ChromeWindow
         SaveAndSync();
     }
 
+    private void TogglePin(EntryRow row)
+    {
+        row.Entry.Pinned = !row.Entry.Pinned;
+        row.Entry.Touch();
+        SaveAndSync();
+    }
+
     private void DeleteEntry(EntryRow row)
     {
         var answer = Ui.Ask(this,
             $"Delete \"{row.Entry.DisplayName}\"?\n\nIf this account still uses two-factor codes you will be locked out of it. Make sure you have turned 2FA off or moved it elsewhere first.",
             "Delete account", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
+
+        ForgetUndo();
+        _undo = (row.Entry.Id, (byte[])row.Entry.Secret.Clone(), row.Entry.DisplayName);
         row.Entry.Deleted = true;
         row.Entry.Touch();
         row.Entry.Wipe();
         SaveAndSync();
+
+        UndoText.Text = $"Deleted \"{row.Entry.DisplayName}\"";
+        UndoBar.Visibility = Visibility.Visible;
+        _undoTimer.Stop();
+        _undoTimer.Start();
+    }
+
+    /// <summary>Brings back the account deleted a moment ago, on this PC and (through sync) on the others.</summary>
+    private void UndoDelete()
+    {
+        if (_undo is not { } undo) return;
+        // Look the entry up again: a sync in between may have replaced the object we deleted.
+        var entry = _session.Data.Entries.FirstOrDefault(e => e.Id == undo.Id);
+        if (entry is not null && entry.Deleted)
+        {
+            entry.Secret = (byte[])undo.Secret.Clone();
+            entry.Deleted = false;
+            entry.Touch();
+            SaveAndSync();
+        }
+        ForgetUndo();
+    }
+
+    private void ForgetUndo()
+    {
+        _undoTimer.Stop();
+        if (_undo is { } undo) CryptographicOperations.ZeroMemory(undo.Secret);
+        _undo = null;
+        UndoBar.Visibility = Visibility.Collapsed;
     }
 
     private void CopyCode(EntryRow row)
     {
         if (row.RawCode.Length == 0) return;
         ClipboardService.CopySensitive(row.RawCode, _session.Data.Settings.ClipboardClearSeconds);
+        row.Reveal();
         row.JustCopied = true;
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
         t.Tick += (_, _) => { t.Stop(); row.JustCopied = false; };
         t.Start();
+    }
+
+    private void ShowQr(EntryRow row)
+    {
+        var answer = Ui.Ask(this,
+            $"This shows the setup QR code for \"{row.Entry.DisplayName}\" so you can scan it with a phone authenticator.\n\nThe code contains the secret key. Anyone who photographs it can generate your codes, so check who can see your screen.\n\nShow it?",
+            "Show QR code", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes || _closed || row.Entry.Secret.Length == 0) return;
+        new QrDialog(this, row.Entry).ShowDialog();
     }
 
     // ---------- event handlers ----------
@@ -252,7 +355,9 @@ public partial class MainWindow : ChromeWindow
     }
 
     private void MenuCopy_Click(object sender, RoutedEventArgs e) { if (RowOf(sender) is { } row) CopyCode(row); }
+    private void MenuPin_Click(object sender, RoutedEventArgs e) { if (RowOf(sender) is { } row) TogglePin(row); }
     private void MenuEdit_Click(object sender, RoutedEventArgs e) { if (RowOf(sender) is { } row) EditEntry(row); }
+    private void MenuShowQr_Click(object sender, RoutedEventArgs e) { if (RowOf(sender) is { } row) ShowQr(row); }
     private void MenuDelete_Click(object sender, RoutedEventArgs e) { if (RowOf(sender) is { } row) DeleteEntry(row); }
 
     private void MenuCopyUri_Click(object sender, RoutedEventArgs e)
@@ -278,6 +383,8 @@ public partial class MainWindow : ChromeWindow
     }
 
     private void Add_Click(object sender, RoutedEventArgs e) => AddEntry();
+    private void Import_Click(object sender, RoutedEventArgs e) => ImportFromFile();
+    private void Undo_Click(object sender, RoutedEventArgs e) => UndoDelete();
     private void Lock_Click(object sender, RoutedEventArgs e) => Lock();
     private void Sync_Click(object sender, RoutedEventArgs e) => RequestSync(immediate: true);
 
@@ -296,8 +403,13 @@ public partial class MainWindow : ChromeWindow
         var dlg = new SettingsWindow(this, _session);
         if (startAddPin) dlg.StartAddPin();
         dlg.ShowDialog();
+        if (_closed || !_session.IsUnlocked) return;   // the vault locked while Settings was open
+        // The capture switch previews live in Settings; what counts afterwards is what was saved.
+        SetBlockCapture(_session.Data.Settings.BlockScreenCapture);
         ReloadRows();
         UpdateSyncUi();
+        // Settings can add accounts (imports, restored backups); let the other PCs know.
+        RequestSync(immediate: true);
     }
 
     private void Search_Changed(object sender, TextChangedEventArgs e) => ApplyFilter();
