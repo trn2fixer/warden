@@ -118,9 +118,10 @@ function Shot([string]$name, $el) {
     if ($bmp) { $bmp.Save((Join-Path $shots "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png) }
     return $bmp
 }
-# A Win32 message box of ours: returns its text and presses the named button (Yes, No, OK).
-# Its controls are found by window class because UI Automation does not always type them as buttons.
-function AnswerBox([string]$caption, [string]$button, [int]$timeoutSec = 12) {
+# A Win32 message box of ours: presses the named button (Yes, No, OK; with several names, whichever the box has)
+# and returns "[button] text of the box". Its controls are found by window class because UI Automation does
+# not always type them as buttons.
+function AnswerBox([string]$caption, [string[]]$button, [int]$timeoutSec = 12) {
     $until = (Get-Date).AddSeconds($timeoutSec)
     do {
         foreach ($w in TopWindows) {
@@ -130,12 +131,13 @@ function AnswerBox([string]$caption, [string]$button, [int]$timeoutSec = 12) {
                 if ($b.Current.Name -ne $caption -or $b.Current.NativeWindowHandle -eq 0) { continue }
                 $kids = @($b.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
                 $text = ($kids | Where-Object { $_.Current.ClassName -eq 'Static' } | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join "`n"
-                $btn = $kids | Where-Object { $_.Current.ClassName -eq 'Button' -and $_.Current.Name -eq $button } | Select-Object -First 1
+                $btn = $kids | Where-Object { $_.Current.ClassName -eq 'Button' -and $_.Current.Name -in $button } | Select-Object -First 1
                 $id = 0
                 if ($btn -and [int]::TryParse($btn.Current.AutomationId, [ref]$id) -and $id -gt 0) {
+                    $pressed = $btn.Current.Name
                     [WardenCheck]::PressDialogButton([IntPtr]$b.Current.NativeWindowHandle, $id, [IntPtr]$btn.Current.NativeWindowHandle)
                     Start-Sleep -Milliseconds 500
-                    return "$text "
+                    return "[$pressed] $text"
                 }
             }
         }
@@ -169,12 +171,18 @@ function PickFile([string]$path, [int]$timeoutSec = 15) {
 }
 function OpenSettings { Click (ByName ([string][char]0xE713)); $s = ByName 'Settings'; Park; return $s }
 function CloseSettings { Click (ByName 'Done'); Start-Sleep -Milliseconds 600 }
+# Opens a row's "..." menu and picks an item. A menu closes by itself when another program is clicked, which
+# happens when the PC is in use during the run, so this tries a few times.
 function MenuOf($row, [string]$itemPrefix) {
     $more = $row.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.AndCondition (Cond $AE::ControlTypeProperty $CT::Button), (Cond $AE::NameProperty ([string][char]0xE712))))
-    Click $more
-    $item = ByNamePrefix $itemPrefix $CT::MenuItem 6
-    if ($item) { Click $item; Start-Sleep -Milliseconds 300 }
-    return [bool]$item
+    for ($try = 1; $try -le 4; $try++) {
+        try {
+            Click $more
+            $item = ByNamePrefix $itemPrefix $CT::MenuItem 3
+            if ($item) { Click $item; Start-Sleep -Milliseconds 300; return $true }
+        } catch { Start-Sleep -Milliseconds 300 }
+    }
+    return $false
 }
 
 # ---------- prepare ----------
@@ -285,21 +293,16 @@ try {
     Check ([bool](RowTitled 'pi@raspberrypi')) 'the Google account is in the list'
     $total = 8
 
-    # ---------- 5b. scan a QR code that is on screen (shows a small QR window for a few seconds) ----------
+    # ---------- 5b. scan a QR code that is on screen (shows a small QR window on top for a few seconds) ----------
     $scanLink = 'otpauth://totp/Scanned%20Service:qr-test?secret=ORSXG5BAON2HE2LOM4&issuer=Scanned%20Service'
-    $qr = Start-Process -FilePath $qrExe -ArgumentList "`"$scanLink`" 30" -PassThru
+    $qr = Start-Process -FilePath $qrExe -ArgumentList "`"$scanLink`" 30 --topmost" -PassThru
     Start-Sleep -Seconds 2
     $settings = OpenSettings
     Click (ByNamePrefix 'Scan export QR' $CT::Button)
-    $text = AnswerBox 'Import accounts' 'Yes' 20
-    if ($text) {
-        Check ($text -match 'otpauth links' -and $text -match '1 new') "scanning the screen finds the QR code: $(($text -replace '\s+', ' '))"
-        $total = 9
-    } else {
-        # No summary: the capture found nothing (locked or covered screen). Dismiss the notice so the run can go on.
-        $notice = AnswerBox 'Import accounts' 'OK' 5
-        Check $false "scanning the screen finds the QR code (Warden said: $(($notice -replace '\s+', ' ')))"
-    }
+    # Either the import summary (Yes) or a notice that nothing was found (OK).
+    $text = AnswerBox 'Import accounts' @('Yes', 'OK') 20
+    Check ($text -like '`[Yes`]*' -and $text -match 'otpauth links' -and $text -match '1 new') "scanning the screen finds the QR code: $(($text -replace '\s+', ' '))"
+    if ($text -like '`[Yes`]*') { $total = 9 }
     if (-not $qr.HasExited) { Stop-Process -Id $qr.Id -Force -ErrorAction SilentlyContinue }
     CloseSettings
     Check (WaitCount "$total accounts") "list has $total accounts after the scan ($(CountText))"
